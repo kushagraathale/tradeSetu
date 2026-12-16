@@ -267,6 +267,9 @@
     if (term) { e.preventDefault(); e.stopPropagation(); openTerm(term.dataset.term); return; }
     const a = e.target.closest("[data-act]");
     const fn = a && (acts[a.dataset.act] || (a.dataset.act === "signin" ? openAccount : null)); // signin works on every page
+    // Links belong to the app's hash router. Sutra's demo script (sutra.js) cancels clicks on .un-navitem and
+    // other nav patterns to fake a selection, so keep it away from real links and let the browser follow them.
+    if (!fn && e.target.closest("a[href]")) { e.stopImmediatePropagation(); return; }
     if (fn) {
       e.preventDefault(); fn(a, e);
       // The app owns these buttons' pressed/checked state; stop Sutra's generic toggle (sutra.js) from flipping it back.
