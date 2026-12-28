@@ -188,14 +188,13 @@
   const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
   const setQuery = (path, params) => history.replaceState(null, "", hashFor(path, params));
 
-  // Markets and the route planner are open to everyone so exporters can see the payoff before the paperwork.
+  // Planning is open to everyone so exporters can see the payoff before the paperwork.
   // Contacts, messaging and payments need a verified exporter.
   const GATED = ["importers", "inbox", "payments"];
   const NAV = [
     ["", "home", "Overview"],
     ["onboard", "shield", "Verification"],
-    ["markets", "globe", "Markets"],
-    ["routes", "route", "Route planner"],
+    ["plan", "route", "Plan"],
     ["importers", "users", "Importers"],
     ["inbox", "message", "Messages"],
     ["payments", "wallet", "Payments"],
@@ -206,14 +205,14 @@
       NAV.map(([p, icon, label]) => {
         const sel = section === p;
         let badge = "";
-        if (p === "onboard" && !listed()) badge = `<span class="un-badge">${S.status === "failed" ? "Fix" : "Start"}</span>`;
+        if (p === "onboard" && !listed()) badge = `<span class="un-badge ts-navdot">${S.status === "failed" ? "Fix" : "Start"}</span>`;
         if (p === "inbox" && unread) badge = `<span class="un-badge un-badge--primary">${unread}</span>`;
         if (p === "payments" && S.payments.filter((x) => x.status === "awaiting").length) badge = `<span class="un-badge">${S.payments.filter((x) => x.status === "awaiting").length}</span>`;
-        const lock = !listed() && GATED.includes(p) ? `<span style="margin-left:auto;display:flex" title="Unlocks after verification">${I("lock", 14)}<span class="ts-sr">, locked until you're verified</span></span>` : "";
+        const lock = !listed() && GATED.includes(p) ? `<span class="ts-navlock" title="Unlocks after verification">${I("lock", 14)}<span class="ts-sr">, locked until you're verified</span></span>` : "";
         return `<a class="un-navitem${sel ? " un-navitem--selected" : ""}" href="#/${p}"${sel ? ' aria-current="page"' : ""}>${I(icon)}${label}${badge || lock}</a>`;
       }).join("") +
       `<a class="un-navitem${section === "terms" ? " un-navitem--selected" : ""}" href="#/terms" style="margin-top:auto"${section === "terms" ? ' aria-current="page"' : ""}>${I("book")}Trade terms</a>` +
-      `<div class="ts-side-foot ts-subtlest" style="margin-top:0">Prototype with sample data. Licence checks and payments run in sandbox mode.</div>`;
+      `<div class="ts-side-foot ts-subtlest" style="margin-top:0">Prototype with sample data.<span class="ts-side-more"> Licence checks and payments run in sandbox mode.</span></div>`;
     $("#status-pill").innerHTML = listed() ? `<a href="#/onboard" style="text-decoration:none">${loz("Listed exporter", "success")}</a>` : `<a href="#/onboard" style="text-decoration:none">${loz(S.status === "failed" ? "Verification failed" : "Not verified", S.status === "failed" ? "removed" : "moved")}</a>`;
     $("#me-avatar").textContent = B.user ? initials(S.form.company || B.user.email.split("@")[0]) || "EX" : S.form.company ? initials(S.form.company) : "EX";
     const ab = $("#account-btn");
@@ -232,6 +231,9 @@
     closeSearch();
     releaseSheet();
     acts = {}; ins = {};
+    // Markets and Route planner became one Plan screen; old links and bookmarks keep working.
+    const old = parse();
+    if (["markets", "routes"].includes(old.path[0])) setQuery("plan", Object.fromEntries([...old.q].filter(([k]) => k !== "sort")));
     const { path, q } = parse();
     const section = path[0] === "importer" ? "importers" : path[0] || "";
     const key = path.join("/");
@@ -239,8 +241,7 @@
     if ([...GATED, "importer"].includes(path[0]) && !listed()) out = lockedView(path[0]);
     else if (!path[0]) out = overview();
     else if (path[0] === "onboard") out = onboard();
-    else if (path[0] === "markets") out = markets(q);
-    else if (path[0] === "routes") out = routePlanner(q);
+    else if (path[0] === "plan") out = plan(q);
     else if (path[0] === "importers") out = importers(q);
     else if (path[0] === "importer") out = importerDetail(path[1]);
     else if (path[0] === "inbox") out = inbox(q);
@@ -281,12 +282,18 @@
   view.addEventListener("change", (e) => { const n = e.target.closest("[data-ch]"); if (n && ins[n.dataset.ch]) ins[n.dataset.ch](n, e); });
 
   // ---------------------------------------------------------------- locked
+  // Each locked page says what opens there, not the same text three times.
+  const LOCKED = {
+    importers: ["Importers", "users", "See who buys your product", "The directory lists each importer's city, yearly volume, usual order and way of paying, with a named contact."],
+    inbox: ["Messages", "message", "Write to importers here", "Send an introduction, a quote or your certificates, and keep each buyer's replies in one conversation."],
+    payments: ["Payments", "wallet", "Ask for payment here", "Request a Letter of Credit, an advance, escrow or a payment link, and follow each request until you are paid."],
+  };
   function lockedView(sec) {
-    const name = { markets: "Market finder", routes: "Route planner", importers: "Importer directory", importer: "Importer profiles", inbox: "Messages", payments: "Payments" }[sec];
+    const [name, icon, head, what] = LOCKED[sec === "importer" ? "importers" : sec];
     acts.sample = () => { useSample(); go("#/onboard"); };
     return {
       title: name,
-      html: `<div class="ts-page"><div class="un-card un-card--flat"><div class="un-empty"><span class="un-tile un-tile--xl un-tile--subtle">${I("lock", 28)}</span><h1 class="un-h-m">${name} opens after verification</h1><p>Only verified exporters can contact importers, message them and request payment, so buyers know every supplier here is real. Verifying your licences (IEC, GSTIN, RCMC and AD code) takes about two minutes. Markets and the route planner are open now.</p><div class="un-row" style="justify-content:center"><a class="un-btn un-btn--primary" href="#/onboard">${I("shield")}Start verification</a><a class="un-btn un-btn--default" href="#/markets">${I("globe")}Explore markets</a></div><button class="un-btn un-btn--link" data-act="sample">Or try with a sample exporter</button></div></div></div>`,
+      html: `<div class="ts-page"><div class="un-card un-card--flat"><div class="un-empty"><span class="un-tile un-tile--xl un-tile--subtle">${I(icon, 28)}</span><h1 class="un-h-m">${head}</h1><p>${what} It opens once your IEC, GSTIN, RCMC and AD code are checked, which takes about two minutes.</p><div class="un-row" style="justify-content:center"><a class="un-btn un-btn--primary" href="#/onboard">${I("shield")}${S.status === "new" ? "Start verification" : "Continue verification"}</a><a class="un-btn un-btn--default" href="#/plan">${I("route")}Plan a shipment</a></div><button class="un-btn un-btn--link" data-act="sample">Or try with a sample exporter</button></div></div></div>`,
     };
   }
 
@@ -303,8 +310,8 @@
             ${loz("Exporter onboarding", "new")}
             <h1>Export from India with verified buyers and the most profitable routes</h1>
             <p>Get listed as a verified exporter, see which countries want your product, compare every port and lane by profit, then contact importers and set up payment in one place.</p>
-            <div class="un-row"><a class="un-btn un-btn--primary un-btn--large" href="#/onboard">${I("shield")}${S.status === "new" ? "Start verification" : "Continue verification"}</a><a class="un-btn un-btn--default un-btn--large" href="#/markets">${I("globe")}Explore markets first</a></div>
-            ${(() => { const r = T.rankMarkets("spices", "mumbai")[0]; return `<a class="ts-preview" href="${hashFor("routes", { p: "spices", cc: r.cc })}"><span class="ts-subtlest">For example</span><b>Pepper &amp; dried chilli to ${esc(r.country.name)}: about ${inrN(r.best.profit * T.FX.USD)} profit per container via ${esc(r.best.gateway.name.split(" (")[0])}</b><span class="ts-subtlest">Sample figures. See the route ${I("arrow-right", 14)}</span></a>`; })()}
+            <div class="un-row"><a class="un-btn un-btn--primary un-btn--large" href="#/onboard">${I("shield")}${S.status === "new" ? "Start verification" : "Continue verification"}</a><a class="un-btn un-btn--default un-btn--large" href="#/plan">${I("route")}Plan a shipment first</a></div>
+            ${(() => { const r = T.rankMarkets("spices", "mumbai")[0]; return `<a class="ts-preview" href="${hashFor("plan", { p: "spices", cc: r.cc })}"><span class="ts-subtlest">For example</span><b>Pepper &amp; dried chilli to ${esc(r.country.name)}: about ${inrN(r.best.profit * T.FX.USD)} profit per container via ${esc(r.best.gateway.name.split(" (")[0])}</b><span class="ts-subtlest">Sample figures. See the route ${I("arrow-right", 14)}</span></a>`; })()}
             <button class="un-btn un-btn--link" style="align-self:flex-start" data-act="sample">Or try everything with a sample exporter</button>
           </div>
           <div class="un-card">
@@ -330,7 +337,7 @@
     return {
       title: "Overview",
       html: `<div class="ts-page">
-      <div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:6px"><h1>${esc(S.form.company)}</h1><div class="un-row">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)} · verified ${new Date(S.verifiedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div></div><div class="un-row"><a class="un-btn un-btn--default" href="#/markets">${I("globe")}Find markets</a><a class="un-btn un-btn--primary" href="#/importers">${I("users")}Browse importers</a></div></div></div>
+      <div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:6px"><h1>${esc(S.form.company)}</h1><div class="un-row">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)} · verified ${new Date(S.verifiedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div></div><div class="un-row"><a class="un-btn un-btn--default" href="#/plan">${I("route")}Plan a shipment</a><a class="un-btn un-btn--primary" href="#/importers">${I("users")}Browse importers</a></div></div></div>
       <div class="ts-cols ts-cols-4">
         <div class="un-card"><div class="un-kpi-label">Matched importers</div><div class="un-kpi-value">${matched.length}</div><span class="ts-subtlest">buying ${prods.length === 1 ? "your product" : "your " + prods.length + " products"}</span></div>
         <div class="un-card"><div class="un-kpi-label">Top market</div><div class="un-kpi-value">${best.country.flag} ${esc(best.country.name.replace("United ", "U. "))}</div><span class="ts-subtlest">${esc(P(best.pid).name)} · score ${best.score}</span></div>
@@ -338,14 +345,14 @@
         <div class="un-card"><div class="un-kpi-label">Payments awaiting</div><div class="un-kpi-value">${awaiting.length}</div><span class="ts-subtlest">${awaiting.length ? usd(awaiting.reduce((s, p) => s + p.amount * (T.FX[p.currency] / T.FX.USD), 0)) + " outstanding" : "No open requests"}</span></div>
       </div>
       <div class="un-card">
-        <div class="ts-card-head"><h2 class="un-h-s">Best markets for your products</h2><a class="un-link" href="#/markets">See all markets</a></div>
+        <div class="ts-card-head"><h2 class="un-h-s">Best markets for your products</h2><a class="un-link" href="#/plan">See all markets</a></div>
         <div class="ts-table-wrap"><table class="un-table"><thead><tr><th>Market</th><th>Product</th><th class="un-num">Import demand</th><th class="un-num">Growth</th><th>Best route</th><th class="un-num">Margin</th><th>Score</th></tr></thead><tbody>
-        ${top.slice(0, 6).map((r) => `<tr data-act="goroute" data-p="${r.pid}" data-cc="${r.cc}"><td class="ts-nowrap"><span class="ts-flag">${r.country.flag}</span> <a class="ts-rowlink" href="${hashFor("routes", { p: r.pid, cc: r.cc })}">${esc(r.country.name)}</a></td><td>${esc(P(r.pid).name)}</td><td class="un-num">${usdM(r.demand)}</td><td class="un-num">${pct(r.growth)}</td><td class="ts-nowrap"><span class="ts-inl">${r.best.mode === "sea" ? I("route", 14) : I("plane", 14)} ${esc(r.best.gateway.name)}</span></td><td class="un-num ${r.best.margin >= 0 ? "ts-pos" : "ts-neg"}">${pct(r.best.margin)}</td><td>${meter(r.score)}</td></tr>`).join("")}
+        ${top.slice(0, 6).map((r) => `<tr data-act="goroute" data-p="${r.pid}" data-cc="${r.cc}"><td class="ts-nowrap"><span class="ts-flag">${r.country.flag}</span> <a class="ts-rowlink" href="${hashFor("plan", { p: r.pid, cc: r.cc })}">${esc(r.country.name)}</a></td><td>${esc(P(r.pid).name)}</td><td class="un-num">${usdM(r.demand)}</td><td class="un-num">${pct(r.growth)}</td><td class="ts-nowrap"><span class="ts-inl">${r.best.mode === "sea" ? I("route", 14) : I("plane", 14)} ${esc(r.best.gateway.name)}</span></td><td class="un-num ${r.best.margin >= 0 ? "ts-pos" : "ts-neg"}">${pct(r.best.margin)}</td><td>${meter(r.score)}</td></tr>`).join("")}
         </tbody></table></div>
       </div>
       <div class="un-stack-lg"><div class="ts-card-head"><h2 class="un-h-s">Recommended importers</h2><a class="un-link" href="#/importers">Open directory</a></div><div class="ts-imp-grid">${recs.map(impCard).join("")}</div></div>
       </div>`,
-      mount() { acts.goroute = (el) => go(hashFor("routes", { p: el.dataset.p, cc: el.dataset.cc })); wireImpCards(); },
+      mount() { acts.goroute = (el) => go(hashFor("plan", { p: el.dataset.p, cc: el.dataset.cc })); wireImpCards(); },
     };
   }
 
@@ -472,7 +479,7 @@
     const foot = step < 3 ? `<div class="un-row" style="justify-content:space-between">${step ? `<button class="un-btn un-btn--subtle" data-act="back">${I("arrow-left")}${t("Back")}</button>` : `<button class="un-btn un-btn--subtle" data-act="sample">${t("Fill with sample details")}</button>`}<button class="un-btn un-btn--primary" data-act="next">${step === 2 ? t("Review and verify") : t("Continue")}${I("arrow-right")}</button></div>` : "";
     return {
       title: "Verification",
-      html: `<div class="ts-page ts-page--narrow" lang="${lang()}"><div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:4px"><h1>${t("Get listed as a verified exporter")}</h1><span class="ts-muted">${t("We check your licences against government records. Once they pass, you are listed and can reach importers.")}</span></div>
+      html: `<div class="ts-page ts-page--narrow" lang="${lang()}"><div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:4px"><h1>${t("Get listed as a verified exporter")}</h1><span class="ts-muted">${t("We check that your licence numbers are valid and match each other, and that your documents are attached. Then you are listed and can reach importers.")}</span></div>
         <div class="un-stack ts-lang" style="gap:4px"><span class="ts-subtlest" id="lang-l">${t("Language")}</span><div class="un-segmented" role="radiogroup" aria-labelledby="lang-l">${LANGS.map(([k, n]) => `<button type="button" role="radio" data-act="lang" data-l="${k}" lang="${k}" aria-checked="${lang() === k}">${n}</button>`).join("")}</div></div></div></div>
       ${B.enabled && !B.user ? `<div class="un-section-msg ts-lang-note">${I("user", 20)}<div class="un-section-msg-body"><p>You're working as a guest, so this is saved in this browser only and verification is a demo. <button type="button" class="un-btn un-btn--link" data-act="signin">Sign in</button> to save it to an account and get verified by the server.</p></div></div>` : ""}
       ${lang() !== "en" ? `<div class="un-section-msg ts-lang-note">${I("info", 20)}<div class="un-section-msg-body"><p>${t("Translation in review. If anything is unclear, switch to English.")}</p></div></div>` : ""}
@@ -632,7 +639,7 @@
     return {
       title: "Verification",
       html: `<div class="ts-page ts-page--narrow">
-      <div class="un-card"><div class="un-empty" style="padding:32px 16px"><span class="un-tile un-tile--xl un-tile--green">${I("shield", 30)}</span><h1>${esc(f.company)} is a listed exporter</h1><p>Your licences passed every check. Importers now see you as a verified Indian supplier, and markets, routes, importer contacts and payments are unlocked.</p><div class="un-row" style="justify-content:center">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)}</span></div><div class="un-row" style="justify-content:center"><a class="un-btn un-btn--primary" href="#/markets">${I("globe")}Find where to export</a><a class="un-btn un-btn--default" href="#/importers">Browse importers</a></div></div></div>
+      <div class="un-card"><div class="un-empty" style="padding:32px 16px"><span class="un-tile un-tile--xl un-tile--green">${I("shield", 30)}</span><h1>${esc(f.company)} is a listed exporter</h1><p>Your licences passed every check. Importers now see you as a verified Indian supplier, and importer contacts, messages and payments are open.</p><div class="un-row" style="justify-content:center">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)}</span></div><div class="un-row" style="justify-content:center"><a class="un-btn un-btn--primary" href="#/plan">${I("route")}Plan a shipment</a><a class="un-btn un-btn--default" href="#/importers">Browse importers</a></div></div></div>
       <div class="un-card"><h3 class="un-h-xs">Verified details</h3><dl class="ts-kv">
         <dt>IEC</dt><dd>${esc(f.iec)} ${loz("Active", "success")}</dd><dt>GSTIN</dt><dd>${esc(f.gstin)} · ${esc(D.STATES[f.gstin.slice(0, 2)])}</dd><dt>RCMC</dt><dd>${esc(f.epc)} · ${esc(f.rcmcNo)} · valid until ${esc(f.rcmcValid)}</dd><dt>AD bank</dt><dd>${esc(f.bank)} · ${esc(f.adcode)}</dd><dt>Products</dt><dd><div class="ts-tags">${S.products.map((p) => `<span class="un-tag">HS ${P(p).hs} · ${esc(P(p).name)}</span>`).join("")}</div></dd><dt>Dispatch from</dt><dd>${esc((D.DISPATCH.find((d) => d.id === f.dispatch) || D.DISPATCH[1]).name)}</dd>
       </dl></div>
@@ -640,193 +647,242 @@
     };
   }
 
-  // ---------------------------------------------------------------- markets
-  function markets(q) {
-    const pid = q.get("p") || myProducts()[0];
-    const from = q.get("from") || S.form.dispatch || "mumbai";
-    const rows = T.rankMarkets(pid, from);
+  // ---------------------------------------------------------------- plan
+  // One screen for "where should I sell" and "how should it get there": load, markets, map, route, profit and price.
+  // Typing never replaces the field being typed in: paint() only rewrites the parts whose content changed.
+  const shortName = (g) => g.name.split(" (")[0].replace(" air cargo", "");
+  const priceEdits = {}; // selling prices typed this visit, by product and country
+
+  function plan(q) {
+    const pid = P(q.get("p")) ? q.get("p") : myProducts()[0];
     const p = P(pid);
-    const fta = rows.filter((r) => r.country.fta).length;
-    const onlyShort = q.get("s") === "1";
+    const home = S.form.dispatch || "mumbai";
+    const num = (k) => (+q.get(k) > 0 && isFinite(+q.get(k)) ? +q.get(k) : 0);
+    const st = {
+      pid, cc: q.get("cc"),
+      from: D.DISPATCH.some((d) => d.id === q.get("from")) ? q.get("from") : home,
+      qty: num("qty") || T.A.containerKg,
+      cost: num("cost") || p.cost,
+      sort: ["profit", "days"].includes(q.get("m")) ? q.get("m") : "score",
+      only: q.get("s") === "1",
+      route: q.get("r"), all: false,
+    };
+    const origin = () => D.DISPATCH.find((d) => d.id === st.from) || D.DISPATCH[1];
     const mkey = (cc) => pid + ":" + cc;
-    const shown = onlyShort ? rows.filter((r) => S.mshort.includes(mkey(r.cc))) : rows;
-    const nShort = rows.filter((r) => S.mshort.includes(mkey(r.cc))).length;
-    const mstar = (r) => { const on = S.mshort.includes(mkey(r.cc)); return `<button type="button" class="un-btn un-btn--subtle un-btn--icon un-btn--compact" data-act="mstar" data-cc="${r.cc}" aria-pressed="${on}" aria-label="Shortlist ${esc(r.country.name)}">${I(on ? "star-fill" : "star")}</button>`; };
+    const priceIn = (cc) => priceEdits[mkey(cc)] || T.marketPrice(pid, cc);
+    const load = (cc) => ({ pid, cc, qty: st.qty, price: priceIn(cc), cost: st.cost, dispatch: st.from });
+    const ranked = () => {
+      const rows = T.rankMarkets(pid, st.from).map((m) => ({ ...m, best: T.bestRoute(load(m.cc)) }));
+      if (st.sort === "profit") rows.sort((a, b) => b.best.profit - a.best.profit);
+      if (st.sort === "days") rows.sort((a, b) => a.best.days - b.best.days || b.best.profit - a.best.profit);
+      return rows;
+    };
+    if (!T.market(pid, st.cc)) { st.cc = ranked()[0].cc; st.route = null; }
+    else if (num("price")) priceEdits[mkey(st.cc)] = num("price");
+
+    // Money: large sums read in lakh and crore, or in dollars.
+    const cash = (usdValue) => {
+      const sign = usdValue < 0 ? "−" : "";
+      if (S.money.cur === "USD") { const d = Math.abs(usdValue); return sign + "$" + (d >= 1e6 ? (d / 1e6).toFixed(1) + "M" : d >= 1e5 ? Math.round(d / 1e3) + "k" : d >= 1e3 ? (d / 1e3).toFixed(1) + "k" : Math.round(d)); }
+      const r = Math.abs(usdValue) * T.FX.USD;
+      return sign + "₹" + (r >= 1e7 ? (r / 1e7).toFixed(1) + " crore" : r >= 1e5 ? (r / 1e5).toFixed(1) + " lakh" : Math.round(r).toLocaleString("en-IN"));
+    };
+    const perKg = (v) => (S.money.cur === "INR" ? inrN(v * T.FX.USD, 2) : usd(v, 2)) + " per kg";
+    const inRupees = () => S.money.cur === "INR";
+    const costShown = () => +(inRupees() ? st.cost * T.FX.USD : st.cost).toFixed(2);
+    const boxes = () => Math.max(1, Math.ceil(st.qty / T.A.containerKg));
+    const marginLoz = (m) => (m < 0 ? loz("Loses money", "removed") : m < 8 ? loz(`${pct(m)}, thin`, "moved") : loz(`${pct(m)} margin`, "success"));
+    const duty = (m) => (m.tariff ? `${pct(m.tariff)} duty` : "no duty");
+    const cap = (s) => s[0].toUpperCase() + s.slice(1);
+
+    // The cost engine gives total days and road distance; points in between are placed by their share of the sailing.
+    function stops(r) {
+      const c = C(st.cc), sea = r.mode === "sea";
+      const out = Math.min(r.days, Math.round(r.inlandKm / (sea ? 450 : 500) + 2 + (sea ? r.gateway.extraDays : 0)));
+      const o = origin();
+      return [
+        { name: o.name, note: "Goods leave the factory", ll: [o.lng, o.lat] },
+        { name: shortName(r.gateway), note: `Day ${out}, cleared and loaded`, ll: [r.gateway.lng, r.gateway.lat] },
+        ...window.TSMap.via(r, st.cc).map((v) => ({ name: v.name, note: `${v.note}, about day ${Math.round(out + v.share * (r.days - out))}`, ll: v.ll })),
+        { name: sea ? c.port : c.name, note: `Day ${r.days}, arrives by ${r.mode}`, ll: window.TSMap.lane(r, st.cc).end },
+      ];
+    }
+
+    const cur = () => ({ p: pid, cc: st.cc, from: st.from, qty: st.qty, price: priceIn(st.cc), cost: +st.cost.toFixed(4) });
+    const params = () => Object.assign(cur(), st.sort !== "score" ? { m: st.sort } : {}, st.only ? { s: "1" } : {}, st.route ? { r: st.route } : {});
+    const scKey = (x) => [x.p, x.cc, x.from, x.qty, x.price, x.cost].join("|");
+    const savedNow = () => S.scenarios.find((x) => scKey(x) === scKey(cur()));
+
+    // Everything on the screen that depends on the numbers.
+    function model() {
+      const rows = ranked();
+      const list = T.routes(load(st.cc)).sort((a, b) => b.profit - a.profit);
+      const r = list.find((x) => x.id === st.route) || list.find((x) => !x.notSuited);
+      const at = (price) => T.routes({ ...load(st.cc), price }).find((x) => x.id === r.id).profit;
+      const m = rows.find((x) => x.cc === st.cc);
+      return { rows, list, r, m, c: C(st.cc), stops: stops(r), breakEven: 1 - at(1) / (at(2) - at(1)) };
+    }
+
+    const seg = (act, label, opts, on) => `<div class="un-segmented" role="radiogroup" aria-label="${label}">${opts.map(([v, l, full]) => `<button type="button" role="radio" aria-checked="${on === v}" data-act="${act}" data-v="${v}"${full ? ` aria-label="${full}"` : ""}>${l}</button>`).join("")}</div>`;
+
+    function findLink(c, cls) {
+      const n = D.IMPORTERS.filter((i) => i.cc === st.cc && i.products.includes(pid)).length;
+      // The directory stays closed until verification, so only listed exporters see how many buyers there are.
+      const text = listed() && n ? `See ${n} importer${n > 1 ? "s" : ""}` : "Find importers";
+      return `<a class="un-btn un-btn--primary pl-btn ${cls}" href="${hashFor("importers", n || !listed() ? { p: pid, cc: st.cc } : { p: pid })}" aria-label="${text} in ${esc(c.name)}">${I("users")}${text}</a>`;
+    }
+    const parts = {
+      actions: ({ c }) => `${seg("cur", "Currency", [["INR", "₹", "Rupees"], ["USD", "$", "US dollars"]], S.money.cur)}<button type="button" class="un-btn un-btn--default pl-btn" data-act="savesc" aria-pressed="${!!savedNow()}">${I("bookmark")}<span>${savedNow() ? "Saved" : "Save plan"}</span></button>${findLink(c, "pl-cta-top")}`,
+      load: () => `${boxes()} container${boxes() > 1 ? "s" : ""} of 20 ft`,
+      count: ({ rows }) => {
+        const n = rows.filter((r) => S.mshort.includes(mkey(r.cc))).length;
+        return `<h2 class="un-h-xs">${rows.length} markets</h2>${tip("oppscore")}${n || st.only ? `<button type="button" class="un-chip pl-only" data-act="only" aria-pressed="${st.only}">${I(st.only ? "star-fill" : "star", 14)}Shortlist (${n})</button>` : ""}`;
+      },
+      saved: () => (S.scenarios.length ? `<h2 class="un-h-xs">Saved plans</h2><ul class="pl-saved">${S.scenarios.map((x) => {
+        const b = T.bestRoute({ pid: x.p, cc: x.cc, qty: x.qty, price: x.price, cost: x.cost, dispatch: x.from }), here = scKey(x) === scKey(cur());
+        const name = `${P(x.p).name} to ${C(x.cc).name}`;
+        return `<li><a href="${hashFor("plan", { p: x.p, cc: x.cc, from: x.from, qty: x.qty, price: x.price, cost: x.cost })}"${here ? ' aria-current="true"' : ""}><b>${esc(name)}</b><span class="ts-subtlest">${(x.qty / 1000).toLocaleString("en-IN")} t at ${usd(x.price, 2)} per kg</span><span><span class="${b.profit < 0 ? "ts-neg" : ""}">${b.profit < 0 ? cash(b.profit) : "Keep " + cash(b.profit)}</span>, ${b.days} days</span></a><button type="button" class="un-btn un-btn--subtle un-btn--icon" data-act="delsc" data-id="${x.id}" aria-label="Remove saved plan: ${esc(name)}">${I("close")}</button></li>`;
+      }).join("")}</ul>` : ""),
+      markets: ({ rows, r }) => {
+        const shown = st.only ? rows.filter((x) => S.mshort.includes(mkey(x.cc))) : rows;
+        if (!shown.length) return `<li class="pl-none"><b>No shortlisted markets for ${esc(p.name.toLowerCase())}</b><span class="ts-subtlest">Star a market to keep it here.</span><button type="button" class="un-btn un-btn--default" data-act="only">Show all markets</button></li>`;
+        return shown.map((m) => {
+          const on = m.cc === st.cc, b = on ? r : m.best, star = S.mshort.includes(mkey(m.cc));
+          const body = on
+            ? `<ol class="pl-stops pl-stops--mini"><li><i></i><b>${esc(shortName(b.gateway))}</b><span>${b.days} days by ${b.mode}</span></li><li><i></i><b>${esc(b.mode === "sea" ? m.country.port : m.country.name)}</b><span>${cap(duty(m))}, demand up ${pct(m.growth)} a year</span></li></ol><span class="pl-foot"><span class="ts-subtlest">You keep</span><b class="${b.profit < 0 ? "ts-neg" : ""}">${cash(b.profit)}</b></span>`
+            : `<span class="pl-sum"><span class="${b.profit < 0 ? "ts-neg" : ""}">${b.profit < 0 ? cash(b.profit) : "Keep " + cash(b.profit)}</span>, ${b.days} days, ${duty(m)}</span>`;
+          return `<li><button type="button" class="pl-item" data-act="market" data-cc="${m.cc}" aria-pressed="${on}"><span class="pl-item-head"><b>${esc(m.country.name)}</b>${marginLoz(b.margin)}</span>${body}</button><button type="button" class="un-btn un-btn--subtle un-btn--icon pl-star" data-act="mstar" data-cc="${m.cc}" aria-pressed="${star}" aria-label="Shortlist ${esc(m.country.name)}">${I(star ? "star-fill" : "star")}</button></li>`;
+        }).join("");
+      },
+      route: ({ c, stops: s }) => `<h2 class="un-h-xs">Route to ${esc(c.name)}</h2><div class="pl-box"><ol class="pl-stops">${s.map((x, i) => `<li><i aria-hidden="true">${i + 1}</i><b>${esc(x.name)}</b><span>${esc(x.note)}</span></li>`).join("")}</ol></div>`,
+      keep: ({ r, c }) => {
+        const fees = r.cost - r.goods, loss = r.profit < 0;
+        return `<div class="pl-big${loss ? " ts-neg" : ""}"><b>${cash(r.profit)}</b>${marginLoz(r.margin)}</div><span class="ts-muted">on ${st.qty < T.A.containerKg ? "this shipment" : boxes() === 1 ? "this container" : `these ${boxes()} containers`}, ${perKg(r.perKg)}, by ${r.mode} from ${esc(shortName(r.gateway))}. Includes ${cash(r.incentive)} of export incentive.</span>
+        <div class="pl-bar${loss ? " is-loss" : ""}" aria-hidden="true"><i style="flex:${r.goods}"></i><i style="flex:${fees}"></i>${loss ? "" : `<i style="flex:${r.profit}"></i>`}</div>
+        <dl class="pl-key${loss ? " is-loss" : ""}"><div><dt>Goods</dt><dd>${cash(r.goods)}</dd></div><div><dt>Shipping and fees</dt><dd>${cash(fees)}</dd></div><div><dt>${loss ? "You lose" : "You keep"}</dt><dd>${cash(Math.abs(r.profit))}</dd></div></dl>${findLink(c, "pl-cta-low")}`;
+      },
+      costs: ({ r }) => {
+        const rows = [[`Sales, CIF ${tip("cif")}`, r.revenue, 1], [`Goods, ex-factory ${tip("exworks")}`, -r.goods], ["Road to the port", -r.inland], [r.mode === "sea" ? "Ocean freight" : "Air freight", -r.freight], [`Port, customs agent and papers ${tip("cha")}`, -r.portc], ["Cargo insurance", -r.ins], ["Interest while in transit", -r.finance], [`Export incentive, ${p.incentive}% ${tip("rodtep")}`, r.incentive, 1], [r.profit < 0 ? "You lose" : "You keep", r.profit, r.profit >= 0]];
+        return `<div class="ts-bars">${rows.map(([l, v, plus]) => `<div class="ts-bar-row"><span>${l}</span><div class="ts-bar-track"><div class="ts-bar-fill${plus ? " ts-bar-fill--pos" : ""}" style="width:${Math.min(100, (Math.abs(v) / (r.revenue || 1)) * 100)}%"></div></div><span>${cash(v)}</span></div>`).join("")}</div>
+        <p class="ts-subtlest">${Math.round(r.inlandKm).toLocaleString("en-IN")} km by road, then ${Math.round(r.km).toLocaleString("en-IN")} km by ${r.mode}. Sea: $${T.A.seaBase} plus $${T.A.seaPerKm} a km for each ${T.A.containerKg / 1000} t container${pid === "shrimp" ? `, times ${T.A.reefer} for cold storage` : ""}. Port and customs: $${T.A.portPerBox} a container plus $${T.A.docs} for papers. Road: $${T.A.truckPerKm} a container-km. Air: $${T.A.airBase} a kg plus $${T.A.airPerKm} a kg-km. Insurance: ${(T.A.insSea * 100).toFixed(2)}% by sea, ${(T.A.insAir * 100).toFixed(2)}% by air. Interest: ${T.A.finance * 100}% a year. Dollars are converted at a sample rate of ₹${T.FX.USD}.</p>`;
+      },
+      price: () => {
+        const step = (id, label, value, stepBy, noun) => `<div class="un-field"><label class="un-label" for="${id}">${label}</label><div class="un-input pl-step"><button type="button" data-act="step" data-id="${id}" data-by="${-stepBy}" aria-label="Lower ${noun}">${I("minus", 14)}</button><input id="${id}" data-in="num" type="number" inputmode="decimal" min="0.01" step="any" value="${value}"><button type="button" data-act="step" data-id="${id}" data-by="${stepBy}" aria-label="Raise ${noun}">${I("plus", 14)}</button></div></div>`;
+        const price = priceIn(st.cc), cost = costShown();
+        return step("pl-price", "Sell, $ per kg", price.toFixed(2), price > 10 ? 0.5 : 0.05, "price") + step("pl-cost", `Cost, ${inRupees() ? "₹" : "$"} per kg`, cost, inRupees() ? (cost > 500 ? 10 : 2) : 0.05, "cost");
+      },
+      advice: ({ c, breakEven }) => {
+        const price = priceIn(st.cc), market = T.marketPrice(pid, st.cc), far = price < market * 0.8 || price > market * 1.3;
+        return `<p class="pl-tip${far ? " is-warn" : ""}">You break even at <b>${usd(breakEven, 2)}</b>. Buyers in ${esc(c.name)} pay about <b>${usd(market, 2)}</b>${far ? `, so this price is far ${price < market ? "below" : "above"} the market` : ""}.</p>`;
+      },
+      ports: ({ list, r }) => {
+        const usual = list.filter((x) => !x.notSuited), shown = st.all ? [...usual, ...list.filter((x) => x.notSuited)] : usual.slice(0, 4);
+        if (!shown.includes(r)) shown.push(r);
+        return `<div class="ts-card-head"><h2 class="un-h-xs">Leave India from</h2><button type="button" class="un-btn un-btn--link" data-act="allports" aria-expanded="${st.all}">${st.all ? "Show the best 4" : `Compare all ${list.length}`}</button></div>
+        <table class="un-table pl-ports"><thead><tr><th>Port or airport</th><th class="un-num">Days</th><th class="un-num pl-wide">Freight</th><th class="un-num pl-wide">Total cost</th><th class="un-num">You keep</th></tr></thead><tbody>${shown.map((x) => `<tr data-act="port" data-id="${x.id}"${x === r ? ' class="ts-row-sel"' : ""}><td><button type="button" class="ts-rowlink" data-act="port" data-id="${x.id}" aria-pressed="${x === r}"><b>${esc(shortName(x.gateway))}</b> <span class="ts-subtlest">${x.mode === "sea" ? "Sea" : "Air"}${x.transship ? ", via Colombo" : ""}${x.notSuited ? ", not usual for this" : ""}</span></button></td><td class="un-num">${x.days}</td><td class="un-num pl-wide">${cash(x.freight)}</td><td class="un-num pl-wide">${cash(x.cost)}</td><td class="un-num"><b class="${x.profit < 0 ? "ts-neg" : ""}">${cash(x.profit)}</b></td></tr>`).join("")}</tbody></table>`;
+      },
+      about: ({ m, c }) => `<h2 class="un-h-xs">About this market</h2><dl class="pl-facts"><div><dt>Opportunity score ${tip("oppscore")}</dt><dd>${m.score} of 100</dd></div><div><dt>Buys a year</dt><dd>${usdM(m.demand)}</dd></div><div><dt>Growth a year</dt><dd>${pct(m.growth)}</dd></div><div><dt>India supplies</dt><dd>${m.share}%</dd></div><div><dt>Import duty ${tip("tariff")}</dt><dd>${m.tariff ? pct(m.tariff) : "None"}</dd></div><div><dt>Trade deal ${tip("fta")}</dt><dd>${c.fta ? "India " + esc(c.fta) : "None"}</dd></div></dl>`,
+      say: ({ c, r }) => `${c.name}, ${shortName(r.gateway)}, ${r.days} days by ${r.mode}. ${r.profit < 0 ? "You lose" : "You keep"} ${cash(Math.abs(r.profit))}.`,
+    };
+
+    const keyOf = (el) => el && el.dataset && el.dataset.act ? (el.tagName === "BUTTON" ? "button" : "") + ["act", "cc", "id", "v", "by"].filter((k) => el.dataset[k] !== undefined).map((k) => `[data-${k}="${el.dataset[k]}"]`).join("") : "";
+    let shown = {};
+    function paint(skip) {
+      const x = model(), root = $("#plan");
+      setQuery("plan", params());
+      const key = root.contains(document.activeElement) ? keyOf(document.activeElement) : "";
+      Object.keys(parts).forEach((k) => {
+        const html = parts[k](x);
+        if (k === skip || shown[k] === html) return;
+        shown[k] = html;
+        const el = $(`[data-part="${k}"]`, root);
+        if (k === "say") el.textContent = html; else el.innerHTML = html;
+      });
+      if (skip) delete shown[skip];
+      window.TSMap.set({
+        sel: window.TSMap.lane(x.r, st.cc),
+        lanes: x.rows.map((m) => window.TSMap.lane(m.best, m.cc)),
+        stops: x.stops,
+        names: x.rows.filter((m) => m.cc !== st.cc).map((m) => ({ ll: window.TSMap.lane(m.best, m.cc).end, text: m.country.name, go: () => pick(m.cc) })),
+      });
+      // Repainting replaces buttons, so keyboard focus goes back to the one that was used.
+      if (key && !root.contains(document.activeElement)) { const b = $(key, root); b && b.focus({ preventScroll: true }); }
+    }
+    function pick(cc) {
+      st.cc = cc; st.route = null; paint();
+      const el = $(`.pl-item[data-cc="${cc}"]`);
+      el && el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+
+    const part = (k, tag = "div", cls = "", attrs = "") => `<${tag} data-part="${k}"${cls ? ` class="${cls}"` : ""}${attrs ? " " + attrs : ""}></${tag}>`;
     return {
-      title: "Markets",
-      html: `<div class="ts-page">
-      <div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:4px"><h1>Where to export</h1><span class="ts-muted">Markets for ${esc(p.name)} (HS ${p.hs}), ranked by an opportunity score. Select a row to plan the route.</span></div></div>
-      <div class="un-pageheader-bar ts-filterbar"><div class="ts-fsel ts-fsel--wide">${select({ id: "m-p", options: productOptions(), value: pid, attrs: 'data-ch="mp" aria-label="Product"' })}</div><div class="ts-fsel">${select({ id: "m-from", options: D.DISPATCH.map((d) => [d.id, "From " + d.name]), value: from, attrs: 'data-ch="mp" aria-label="Dispatch from"' })}</div><label class="un-row" style="gap:8px;cursor:pointer"><span class="un-toggle"><input type="checkbox" id="m-s" data-ch="mp"${onlyShort ? " checked" : ""}><span class="un-toggle-track"><span class="un-toggle-thumb"></span></span></span><span>Shortlisted only (<span id="m-n">${nShort}</span>)</span></label></div></div>
-      ${exploreBanner()}
-      <div class="ts-cols ts-cols-4">
-        <div class="un-card"><div class="un-kpi-label">Top market</div><div class="un-kpi-value">${rows[0].country.flag} ${esc(rows[0].country.name.replace("United ", "U. "))}</div><span class="ts-subtlest">Score ${rows[0].score} of 100</span></div>
-        <div class="un-card"><div class="un-kpi-label">Total import demand</div><div class="un-kpi-value">${usdM(rows.reduce((s, r) => s + r.demand, 0))}</div><span class="ts-subtlest">per year across these ${rows.length} markets</span></div>
-        <div class="un-card"><div class="un-kpi-label">Markets with a trade deal ${tip("fta")}</div><div class="un-kpi-value">${fta}</div><span class="ts-subtlest">lower or zero duty for Indian goods</span></div>
-        <div class="un-card"><div class="un-kpi-label">Highest route margin</div><div class="un-kpi-value">${pct(Math.max(...rows.map((r) => r.best.margin)))}</div><span class="ts-subtlest">${esc(rows.slice().sort((a, b) => b.best.margin - a.best.margin)[0].country.name)}</span></div>
+      title: "Plan a shipment",
+      html: `<div class="pl" id="plan">
+      <div class="pl-top"><h1>Plan a shipment</h1>${part("actions", "div", "pl-actions")}</div>
+      <p class="ts-sr" role="status" data-part="say"></p>
+      <div class="pl-side">
+        <section class="pl-card pl-load" aria-label="Your load">
+          <div class="pl-span">${select({ id: "pl-p", label: "Product", options: productOptions(), value: pid, attrs: 'data-ch="product"' })}</div>
+          <div class="un-field"><label class="un-label" for="pl-qty">Weight, kg</label><div class="un-input"><input id="pl-qty" data-in="num" type="number" inputmode="numeric" min="1" step="any" value="${st.qty}" aria-describedby="pl-qty-h"></div></div>
+          ${select({ id: "pl-from", label: "Leaves from", options: D.DISPATCH.map((d) => [d.id, d.name]), value: st.from, attrs: 'data-ch="from"' })}
+          ${part("load", "span", "un-helper pl-span", 'id="pl-qty-h"')}
+        </section>
+        <div class="pl-head">${part("count", "div", "pl-count")}${seg("sort", "Sort markets", [["score", "Best"], ["profit", "Profit"], ["days", "Fastest"]], st.sort)}</div>
+        <div class="pl-scroll">${part("markets", "ul", "pl-list")}${part("saved", "section", "pl-savedwrap", 'aria-label="Saved plans"')}</div>
       </div>
-      <div class="ts-split">
-        <div class="un-card"><div class="ts-card-head"><h2 class="un-h-xs">${rows.length} markets for ${esc(p.name.toLowerCase())}</h2><span class="ts-subtlest ts-inl">${I("info", 14)} Sample figures modelled on UN Comtrade and ITC Trade Map, 2025</span></div><div class="ts-table-wrap"><table class="un-table ts-stack"><thead><tr><th class="ts-hide-sm">#</th><th>Market</th><th class="un-num">Import demand</th><th class="un-num">3-yr growth</th><th class="un-num">Duty ${tip("tariff")}</th><th class="un-num">India's share</th><th class="un-num">Best margin</th><th>Score ${tip("oppscore")}</th><th><span class="ts-sr">Shortlist</span></th></tr></thead><tbody>
-        ${shown.length ? "" : `<tr><td colspan="9"><div class="un-empty" style="padding:24px 8px"><h3>No shortlisted markets for ${esc(p.name.toLowerCase())}</h3><p>Star a market to keep it here.</p></div></td></tr>`}
-        ${shown.map((r) => `<tr data-act="goroute" data-cc="${r.cc}"><td class="ts-subtlest ts-hide-sm">${rows.indexOf(r) + 1}</td><td class="ts-lead"><div class="un-stack" style="gap:2px"><span class="ts-nowrap"><span class="ts-flag">${r.country.flag}</span> <a class="ts-rowlink" href="${hashFor("routes", { p: pid, cc: r.cc, from })}"><b>${esc(r.country.name)}</b></a></span><span class="ts-subtlest">${r.country.fta ? `India ${esc(r.country.fta)} · ` : ""}${r.best.mode === "sea" ? "Sea" : "Air"} via ${esc(r.best.gateway.name.split(" (")[0])}, ${r.best.days} days</span></div></td><td class="un-num">${usdM(r.demand)}</td><td class="un-num ${r.growth >= 6 ? "ts-pos" : ""}">${pct(r.growth)}</td><td class="un-num">${r.tariff ? pct(r.tariff, 1) : loz("0%", "success")}</td><td class="un-num">${r.share}%</td><td class="un-num ${r.best.margin >= 0 ? "ts-pos" : "ts-neg"}">${pct(r.best.margin)}</td><td>${meter(r.score)}</td><td>${mstar(r)}</td></tr>`).join("")}
-        </tbody></table></div></div>
-        <div class="un-stack-lg">
-          <div class="un-card"><h3 class="un-h-xs">How the score works ${tip("oppscore")}</h3><div class="ts-bars">${[["Import demand", 32], ["Margin on best route", 26], ["Demand growth", 22], ["Market access (tariff, trade deal)", 20]].map(([l, w]) => `<div class="ts-bar-row" style="grid-template-columns:minmax(0,1fr) 70px 36px"><span>${l}</span><div class="ts-bar-track"><div class="ts-bar-fill" style="width:${w * 3}%"></div></div><span>${w}%</span></div>`).join("")}</div><span class="ts-subtlest">Margins assume one 20ft container (18 t) at a typical price for that market, shipped from ${esc((D.DISPATCH.find((d) => d.id === from) || {}).name)}.</span></div>
-          <div class="un-section-msg un-section-msg--discovery">${I("sparkle", 24)}<div class="un-section-msg-body"><h4>${esc(rows[0].country.name)} leads for ${esc(p.name.toLowerCase())}</h4><p>${usdM(rows[0].demand)} of yearly imports, growing ${pct(rows[0].growth)} a year, and India already supplies ${rows[0].share}%. Best lane: ${esc(rows[0].best.gateway.name)} to ${esc(rows[0].best.dest)}.</p><div class="un-section-msg-actions"><a href="${hashFor("importers", { p: pid, cc: rows[0].cc })}">See importers in ${esc(rows[0].country.name)}</a></div></div></div>
-          <span class="ts-subtlest">Indicative sample figures for the prototype. Live data would come from ITC Trade Map, UN Comtrade and DGCI&S.</span>
-        </div>
+      <div class="pl-main">
+        <section class="pl-sec"><h2 class="un-h-xs">Map overview</h2><div class="pl-slot"></div></section>
+        ${part("route", "section", "pl-sec")}
+        <section class="pl-sec pl-keep"><h2 class="un-h-xs">What you keep</h2><div class="pl-box">${part("keep")}<details class="pl-more"><summary>See every cost</summary>${part("costs")}</details></div></section>
+        <section class="pl-sec"><h2 class="un-h-xs">Price and cost ${tip("cif")}</h2><div class="pl-box">${part("price", "div", "pl-nums")}${part("advice")}</div></section>
+        ${part("ports", "section", "pl-sec pl-all")}
+        ${part("about", "section", "pl-sec pl-all")}
+        <p class="ts-subtlest pl-all">Sample figures modelled on UN Comtrade and ITC Trade Map, 2025. Freight rates, sea lanes and the days at points in between are approximate.${listed() ? "" : ` Planning is open to everyone. To contact importers, <a href="#/onboard">${S.status === "new" ? "verify your licences" : "finish your verification"}</a> first.`}</p>
       </div></div>`,
       mount() {
-        ins.mp = () => go(hashFor("markets", Object.assign({ p: $("#m-p").value, from: $("#m-from").value }, $("#m-s").checked ? { s: "1" } : {})));
+        window.TSMap.mount($(".pl-slot"));
+        // A new product has its own markets, price and cost, so start from its defaults and keep the load.
+        ins.product = (el) => { setQuery("plan", { p: el.value, from: st.from, qty: st.qty, ...(st.sort !== "score" ? { m: st.sort } : {}) }); render(); const f = $("#pl-p"); f && f.focus(); };
+        ins.from = (el) => { st.from = el.value; st.route = null; paint(); };
+        const setNum = (id, v) => {
+          if (!(v > 0) || !isFinite(v)) return false;
+          if (id === "pl-qty") st.qty = v;
+          else if (id === "pl-price") priceEdits[mkey(st.cc)] = v;
+          else st.cost = inRupees() ? v / T.FX.USD : v;
+          return true;
+        };
+        ins.num = (el) => { if (setNum(el.id, +el.value)) paint(el.id === "pl-qty" ? "" : "price"); };
+        // An empty or zero field goes back to the number the plan is using.
+        ins.blur = (el) => { if (!(+el.value > 0)) el.value = { "pl-qty": st.qty, "pl-price": priceIn(st.cc).toFixed(2), "pl-cost": costShown() }[el.id]; };
+        acts.step = (el) => { const id = el.dataset.id, now = +$("#" + id).value; setNum(id, Math.max(0.01, +(now + +el.dataset.by).toFixed(2))); paint(); };
+        acts.market = (el) => pick(el.dataset.cc);
+        acts.port = (el) => { st.route = el.dataset.id; paint(); };
+        acts.allports = () => { st.all = !st.all; paint(); };
+        acts.sort = (el) => { st.sort = el.dataset.v; $$("[data-act=sort]").forEach((b) => b.setAttribute("aria-checked", b === el)); paint(); $(".pl-scroll").scrollTo(0, 0); };
+        acts.only = () => { st.only = !st.only; paint(); };
+        acts.cur = (el) => { S.money = { ...S.money, cur: el.dataset.v }; save(); paint(); };
+        acts.mapzoom = (el) => window.TSMap.zoom(+el.dataset.z);
         acts.mstar = (el) => {
           const k = mkey(el.dataset.cc), on = !S.mshort.includes(k);
-          S.mshort = on ? [...S.mshort, k] : S.mshort.filter((x) => x !== k); save();
+          S.mshort = on ? [...S.mshort, k] : S.mshort.filter((x) => x !== k); save(); paint();
           toast(on ? `${C(el.dataset.cc).name} added to your shortlist` : `${C(el.dataset.cc).name} removed from your shortlist`, on ? "star-fill" : "star");
-          if (onlyShort) { render(); return; }
-          el.setAttribute("aria-pressed", on); el.innerHTML = I(on ? "star-fill" : "star");
-          $("#m-n").textContent = rows.filter((r) => S.mshort.includes(mkey(r.cc))).length;
         };
-        acts.goroute = (el) => go(hashFor("routes", { p: pid, cc: el.dataset.cc, from }));
-      },
-    };
-  }
-
-  const exploreBanner = () => listed() ? "" : `<div class="un-section-msg un-section-msg--discovery">${I("info", 24)}<div class="un-section-msg-body"><h4>You're exploring before verification</h4><p>Markets and routes are open to everyone. To contact importers and request payment, verify your licences first. Your progress is saved on this device, so you can stop and come back.</p><div class="un-section-msg-actions"><a href="#/onboard">${S.status === "new" ? "Start verification" : "Continue verification"}</a></div></div></div>`;
-
-  // ---------------------------------------------------------------- route planner
-  // On phones the inputs fold into a one-line summary so the answer comes first. null = default for the screen size.
-  const wide = () => matchMedia("(min-width: 821px)").matches;
-  let routeInputsOpen = null;
-  matchMedia("(min-width: 821px)").addEventListener("change", (e) => { const d = $("#r-inputs"); if (d && e.matches) d.open = true; });
-  function routePlanner(q) {
-    const pid = q.get("p") || myProducts()[0];
-    const p = P(pid);
-    const mkts = T.rankMarkets(pid, S.form.dispatch);
-    let cc = q.get("cc");
-    if (!mkts.find((m) => m.cc === cc)) cc = mkts[0].cc;
-    const st = {
-      pid, cc,
-      from: q.get("from") || S.form.dispatch || "mumbai",
-      qty: +q.get("qty") || 18000,
-      price: +q.get("price") || T.marketPrice(pid, cc),
-      cost: +q.get("cost") || p.cost,
-      sort: q.get("sort") || "profit",
-      sel: null,
-    };
-    const params = () => ({ p: st.pid, cc: st.cc, from: st.from, qty: st.qty, price: st.price, cost: +st.cost.toFixed(4), sort: st.sort });
-
-    // Money in the exporter's chosen view: rupees or dollars, whole shipment or per kg.
-    const boxes = () => Math.max(1, Math.ceil(st.qty / T.A.containerKg));
-    const mon = (v, unit = S.money.unit) => {
-      const per = unit === "kg" ? v / st.qty : v, dp = unit === "kg" ? 2 : 0;
-      return (S.money.cur === "INR" ? inrN(per * T.FX.USD, dp) : usd(per, dp)) + (unit === "kg" ? "/kg" : "");
-    };
-    const sumText = () => {
-      const cost = S.money.cur === "INR" ? inrN(st.cost * T.FX.USD, 2) : usd(st.cost, 2);
-      return `${p.name} · ${(D.DISPATCH.find((d) => d.id === st.from) || D.DISPATCH[1]).name} to ${C(st.cc).name} · ${(st.qty / 1000).toLocaleString("en-IN")} t · ${usd(st.price, 2)}/kg CIF · cost ${cost}/kg`;
-    };
-    const shipLabel = () => `${(st.qty / 1000).toLocaleString("en-IN")} t, ${boxes()} × 20ft container${boxes() > 1 ? "s" : ""}`;
-
-    // Saved scenarios: inputs only; results are recomputed so they follow the current money view.
-    const scKey = (x) => [x.p, x.cc, x.from, x.qty, x.price, x.cost].join("|");
-    const cur = () => ({ p: st.pid, cc: st.cc, from: st.from, qty: st.qty, price: st.price, cost: +st.cost.toFixed(4) });
-    function scenariosHTML() {
-      if (!S.scenarios.length) return "";
-      const rowsSc = S.scenarios.map((x) => {
-        const b = T.bestRoute({ pid: x.p, cc: x.cc, qty: x.qty, price: x.price, cost: x.cost, dispatch: x.from });
-        const per = S.money.unit === "kg" ? b.profit / x.qty : b.profit, dp = S.money.unit === "kg" ? 2 : 0;
-        const amt = (S.money.cur === "INR" ? inrN(per * T.FX.USD, dp) : usd(per, dp)) + (S.money.unit === "kg" ? "/kg" : "");
-        const here = scKey(x) === scKey(cur());
-        return `<tr${here ? ' class="ts-row-sel"' : ""}><td class="ts-lead"><a class="ts-rowlink" href="${hashFor("routes", { p: x.p, cc: x.cc, from: x.from, qty: x.qty, price: x.price, cost: x.cost })}"${here ? ' aria-current="true"' : ""}><b>${esc(P(x.p).name)} to ${esc(C(x.cc).name)}</b></a><br><span class="ts-subtlest">${(x.qty / 1000).toLocaleString("en-IN")} t at ${usd(x.price, 2)}/kg${here ? " · showing now" : ""}</span></td><td>${esc(b.gateway.name.split(" (")[0])}</td><td class="un-num">${b.days}</td><td class="un-num ${b.profit >= 0 ? "ts-pos" : "ts-neg"}">${amt}</td><td class="un-num">${pct(b.margin)}</td><td><button type="button" class="un-btn un-btn--subtle un-btn--icon un-btn--compact" data-act="delsc" data-id="${x.id}" aria-label="Remove ${esc(P(x.p).name)} to ${esc(C(x.cc).name)}">${I("close")}</button></td></tr>`;
-      }).join("");
-      return `<div class="un-card"><div class="ts-card-head"><h2 class="un-h-xs">Saved scenarios, compared</h2><span class="ts-subtlest">Best route for each, in the money view below</span></div><div class="ts-table-wrap"><table class="un-table ts-stack"><thead><tr><th>Scenario</th><th>Best route</th><th class="un-num">Days</th><th class="un-num">Profit</th><th class="un-num">Margin</th><th><span class="ts-sr">Remove</span></th></tr></thead><tbody>${rowsSc}</tbody></table></div></div>`;
-    }
-
-    function results() {
-      const list = T.routes(st);
-      const usable = list.filter((r) => !r.notSuited);
-      const best = usable.slice().sort((a, b) => b.profit - a.profit)[0];
-      const byProfit = usable.slice().sort((a, b) => b.profit - a.profit);
-      const fast = list.slice().sort((a, b) => a.days - b.days || b.profit - a.profit)[0];
-      let bal = T.bestRoute(st, "balanced"), balTag = "Best balance";
-      if (bal.id === best.id || bal.id === fast.id) { bal = byProfit.find((r) => r.id !== best.id && r.id !== fast.id) || bal; balTag = "Runner-up"; }
-      const sorted = list.slice().sort(st.sort === "fast" ? (a, b) => a.days - b.days : st.sort === "cost" ? (a, b) => a.cost - b.cost : (a, b) => b.profit - a.profit);
-      const sel = list.find((r) => r.id === st.sel) || best;
-      const c = C(st.cc);
-      const m = T.market(st.pid, st.cc);
-      const label = (r) => `${esc(r.gateway.name)} → ${esc(r.dest)}`;
-      const card = (r, tag, k) => `<button class="un-card ${r.id === sel.id ? "" : "un-card--flat"} ${k === "success" ? "ts-route-best" : ""}" data-act="pick" data-id="${r.id}" style="text-align:left;border:0;cursor:pointer;font:inherit;color:inherit">${loz(tag, k)}<div class="un-stack" style="gap:2px"><b>${label(r)}</b><span class="ts-subtlest">${r.mode === "sea" ? "Sea freight, FCL" : "Air freight"}${r.transship ? " · transships at Colombo" : ""} · ${r.days} days</span></div><div class="un-statcard-row"><div><div class="un-kpi-value ${r.profit >= 0 ? "" : "ts-neg"}">${mon(r.profit)}</div><span class="ts-subtlest">profit${S.money.unit === "kg" ? "" : " on this shipment"} · ${pct(r.margin)} margin</span></div></div></button>`;
-      const scale = sel.revenue || 1;
-      const bars = [[`Sales, CIF ${tip("cif")}`, sel.revenue, "pos"], ["Goods cost", -sel.goods], ["Inland haulage", -sel.inland], [sel.mode === "sea" ? "Ocean freight" : "Air freight", -sel.freight], [`Port, CHA & docs ${tip("cha")}`, -sel.portc], ["Cargo insurance", -sel.ins], ["Working capital", -sel.finance], [`Incentive ${p.incentive}% ${tip("rodtep")}`, sel.incentive, "pos"], ["Profit", sel.profit, sel.profit >= 0 ? "pos" : ""]];
-      const seg = (k, opts, lab) => `<div class="un-segmented un-segmented--compact" role="radiogroup" aria-label="${lab}">${opts.map(([v, l]) => `<button type="button" role="radio" aria-checked="${S.money[k] === v}" data-act="money" data-k="${k}" data-v="${v}">${l}</button>`).join("")}</div>`;
-      return `${scenariosHTML()}
-      <div class="ts-moneybar"><span class="ts-muted">Show money in</span>${seg("cur", [["INR", "₹ Rupees"], ["USD", "$ Dollars"]], "Currency")}${seg("unit", [["ship", "Whole shipment"], ["kg", "Per kg"]], "Amount per")}<span class="ts-subtlest">${shipLabel()}${S.money.cur === "INR" ? ` · sample rate ₹${T.FX.USD} per $` : ""}</span></div>
-      <div class="ts-cols ts-cols-3">${card(best, "Most profit", "success")}${card(fast, fast.profit < 0 ? "Fastest, but loses money" : "Fastest", fast.profit < 0 ? "removed" : "inprogress")}${card(bal, balTag, "new")}</div>
-      ${st.price < T.marketPrice(st.pid, st.cc) * 0.8 || st.price > T.marketPrice(st.pid, st.cc) * 1.3 ? `<div class="un-section-msg un-section-msg--warning">${I("warning", 24)}<div class="un-section-msg-body"><h4>Price is far from the market rate</h4><p>Importers in ${esc(c.name)} typically pay about ${usd(T.marketPrice(st.pid, st.cc), 2)}/kg CIF for ${esc(p.name.toLowerCase())}.</p></div></div>` : ""}
-      <div class="ts-split">
-        <div class="un-card">
-          <div class="ts-card-head"><h3 class="un-h-xs">All ${list.length} routes to ${esc(c.name)}</h3><div class="un-segmented un-segmented--compact" role="radiogroup" aria-label="Sort routes">${[["profit", "Profit"], ["fast", "Speed"], ["cost", "Cost"]].map(([k, l]) => `<button role="radio" aria-checked="${st.sort === k}" data-act="sort" data-k="${k}">${l}</button>`).join("")}</div></div>
-          <div class="ts-table-wrap"><table class="un-table ts-stack"><thead><tr><th>Route</th><th class="un-num">Days</th><th class="un-num">Freight</th><th class="un-num">Total cost</th><th class="un-num">Profit</th><th class="un-num">Margin</th></tr></thead><tbody>
-          ${sorted.map((r) => `<tr data-act="pick" data-id="${r.id}" class="${r.id === sel.id ? "ts-row-sel" : ""}"><td class="ts-lead"><div class="un-stack" style="gap:2px"><span class="ts-nowrap">${r.mode === "sea" ? I("route", 14) : I("plane", 14)} <button type="button" class="ts-rowlink" aria-pressed="${r.id === sel.id}" aria-label="Show cost breakdown for ${esc(r.gateway.name)} to ${esc(r.dest)}"><b>${esc(r.gateway.name)}</b></button></span><span class="ts-subtlest">${r.mode === "sea" ? "Sea" : "Air"} to ${esc(r.dest)}${r.transship ? ", via Colombo" : ""}${r.notSuited ? " · not typical for this cargo" : ""}</span></div></td><td class="un-num">${r.days}</td><td class="un-num">${mon(r.freight)}</td><td class="un-num">${mon(r.cost)}</td><td class="un-num ${r.profit >= 0 ? "ts-pos" : "ts-neg"}">${mon(r.profit)}</td><td class="un-num">${r.id === best.id ? loz(pct(r.margin), "success") : pct(r.margin)}</td></tr>`).join("")}
-          </tbody></table></div>
-        </div>
-        <div class="un-stack-lg">
-          <div class="un-card"><div class="un-stack" style="gap:2px"><h3 class="un-h-xs">${label(sel)}</h3><span class="ts-subtlest">${Math.round(sel.inlandKm).toLocaleString()} km by road, then ${Math.round(sel.km).toLocaleString()} km by ${sel.mode === "sea" ? "sea" : "air"} · ${sel.days} days door to port</span></div>
-          <div class="ts-bars">${bars.map(([l, v, k]) => `<div class="ts-bar-row"><span>${l}</span><div class="ts-bar-track"><div class="ts-bar-fill${k === "pos" ? " ts-bar-fill--pos" : ""}" style="width:${Math.min(100, (Math.abs(v) / scale) * 100)}%"></div></div><span class="${v < 0 ? "ts-muted" : ""}">${mon(v)}</span></div>`).join("")}</div>
-          <div class="un-row" style="justify-content:space-between"><span class="ts-subtlest">Importer pays ${m && m.tariff ? pct(m.tariff) + " duty" : "no duty"}${c.fta ? " (India " + esc(c.fta) + ")" : ""}</span><span class="ts-subtlest">${S.money.unit === "kg" ? mon(sel.profit, "ship") + " on this shipment" : mon(sel.profit, "kg") + " profit"}</span></div>
-          <div class="un-row" style="flex-wrap:wrap"><a class="un-btn un-btn--primary" href="${hashFor("importers", { p: st.pid, cc: st.cc })}">${I("users")}Find importers in ${esc(c.name)}</a><button type="button" class="un-btn un-btn--default" data-act="savesc">${I("bookmark")}Save scenario</button></div></div>
-          <details class="un-card un-card--sunken"><summary class="ts-click"><b>Assumptions</b></summary><div class="un-stack ts-muted" style="margin-top:8px;font:var(--ds-font-body-small)"><span>Sea: ${T.A.containerKg / 1000} t per 20ft box, $${T.A.seaBase} + $${T.A.seaPerKm}/km per box${st.pid === "shrimp" ? ", reefer × " + T.A.reefer : ""}. Port, CHA and customs $${T.A.portPerBox} per box plus $${T.A.docs} documents.</span><span>Road: $${T.A.truckPerKm} per box-km. Air: $${T.A.airBase}/kg + $${T.A.airPerKm}/kg-km.</span><span>Insurance ${(T.A.insSea * 100).toFixed(2)}% of CIF value. Working capital at ${T.A.finance * 100}% a year for the transit time. Export incentive is RoDTEP or RoSCTL at ${p.incentive}% of FOB value.</span><span>Indicative rates. A live build would pull quotes from freight forwarders.</span></div></details>
-        </div>
-      </div>`;
-    }
-
-    return {
-      title: "Route planner",
-      html: `<div class="ts-page">
-      <div class="un-pageheader"><nav aria-label="Breadcrumb"><ol class="un-breadcrumbs"><li><a href="${hashFor("markets", { p: st.pid, from: st.from })}">Markets for ${esc(p.name.toLowerCase())}</a></li><li class="un-sep" aria-hidden="true">/</li><li aria-current="page">Route to ${esc(C(st.cc).name)}</li></ol></nav><div class="un-pageheader-main"><div class="un-stack" style="gap:4px"><h1>Most profitable route</h1><span class="ts-muted">Every Indian port and air cargo hub compared on the profit you keep after freight, port charges, insurance, financing and export incentives.</span></div></div></div>
-      ${exploreBanner()}
-      <details class="un-card ts-route-inputs" id="r-inputs"${wide() || routeInputsOpen ? " open" : ""}><summary class="ts-route-sum"><span class="un-stack" style="gap:0;min-width:0"><b>Your shipment</b><span class="ts-subtlest" id="r-sum">${esc(sumText())}</span></span><span class="un-btn un-btn--default un-btn--compact ts-sum-edit" aria-hidden="true"></span></summary><div class="ts-cols ts-cols-3" style="gap:16px">
-        ${select({ id: "r-p", label: "Product", options: productOptions(), value: st.pid, attrs: 'data-ch="rp"' })}
-        ${select({ id: "r-cc", label: "Destination", options: mkts.map((m) => [m.cc, `${m.country.flag} ${m.country.name}`]), value: st.cc, attrs: 'data-ch="rcc"' })}
-        ${select({ id: "r-from", label: "Dispatch from", options: D.DISPATCH.map((d) => [d.id, d.name]), value: st.from, attrs: 'data-ch="rin"' })}
-        ${field({ id: "r-qty", label: "Quantity (kg)", type: "number", value: st.qty, help: `<span id="qty-help">${shipLabel()}</span>`, attrs: 'data-in="rin" min="100" step="100"' })}
-        ${field({ id: "r-price", label: `Selling price (USD/kg, CIF) ${tip("cif")}`, type: "number", value: st.price, help: `Market rate in ${esc(C(st.cc).name)}: ${usd(T.marketPrice(st.pid, st.cc), 2)}${S.money.cur === "INR" ? ` (about ${inrN(T.marketPrice(st.pid, st.cc) * T.FX.USD)}/kg)` : ""}`, attrs: 'data-in="rin" min="0" step="0.01"' })}
-        ${S.money.cur === "INR"
-          ? field({ id: "r-cost", label: `Your cost (₹/kg, ex-factory) ${tip("exworks")}`, type: "number", value: +(st.cost * T.FX.USD).toFixed(2), help: `About ${usd(st.cost, 2)}/kg at a sample rate`, attrs: 'data-in="rin" min="0" step="0.5"' })
-          : field({ id: "r-cost", label: `Your cost (USD/kg, ex-factory) ${tip("exworks")}`, type: "number", value: st.cost, help: `About ${inrN(st.cost * T.FX.USD)}/kg at a sample rate`, attrs: 'data-in="rin" min="0" step="0.01"' })}
-      </div></details>
-      <div class="un-stack-lg" id="route-results">${results()}</div></div>`,
-      mount() {
-        const redraw = () => { setQuery("routes", params()); $("#route-results").innerHTML = results(); $("#r-sum").textContent = sumText(); };
-        $("#r-inputs").addEventListener("toggle", (e) => { if (!wide()) routeInputsOpen = e.target.open; });
-        ins.rp = (el) => go(hashFor("routes", { p: el.value, from: st.from, qty: st.qty }));
-        ins.rcc = (el) => go(hashFor("routes", { p: st.pid, cc: el.value, from: st.from, qty: st.qty, cost: st.cost }));
-        // Only read the field that changed, so a rupee cost isn't re-converted (and drifted) on every keystroke elsewhere.
-        ins.rin = (el) => {
-          const v = +el.value;
-          if (el.id === "r-from") st.from = el.value;
-          else if (el.id === "r-qty" && v > 0) { st.qty = v; const h = $("#qty-help"); h && (h.textContent = shipLabel()); }
-          else if (el.id === "r-price" && v > 0) st.price = v;
-          else if (el.id === "r-cost" && v > 0) st.cost = S.money.cur === "INR" ? v / T.FX.USD : v;
-          redraw();
+        const drop = (id) => {
+          const i = S.scenarios.findIndex((x) => x.id === id), gone = S.scenarios[i];
+          S.scenarios = S.scenarios.filter((x) => x.id !== id); save(); paint();
+          toast("Plan removed", "info", { label: "Undo", run: () => { S.scenarios.splice(i, 0, gone); save(); if (parse().path[0] === "plan") render(); } });
         };
-        acts.money = (el) => { const { k, v } = el.dataset; S.money = { ...S.money, [k]: v }; save(); setQuery("routes", params()); render(); const b = $(`[data-act=money][data-k="${k}"][data-v="${v}"]`); b && b.focus(); };
-        // Redraws replace the table, so put keyboard focus back on the control that was used.
-        const refocus = (sel) => { const b = $(sel); b && b.focus(); };
         acts.savesc = () => {
-          const x = cur();
-          if (S.scenarios.some((y) => scKey(y) === scKey(x))) { toast("This scenario is already saved", "info"); return; }
-          S.scenarios = [{ id: "sc" + Date.now(), ...x }, ...S.scenarios].slice(0, 8); save(); redraw();
-          toast("Scenario saved. Compare it at the top of the results.");
-          refocus("[data-act=savesc]");
+          const old = savedNow();
+          if (old) return drop(old.id);
+          const full = S.scenarios.length >= 8;
+          S.scenarios = [{ id: "sc" + Date.now(), ...cur() }, ...S.scenarios].slice(0, 8); save(); paint();
+          toast(full ? "Plan saved. You can keep 8, so the oldest was removed." : "Plan saved. Find it below your markets.");
         };
-        acts.delsc = (el) => {
-          const i = S.scenarios.findIndex((y) => y.id === el.dataset.id), gone = S.scenarios[i];
-          S.scenarios = S.scenarios.filter((y) => y.id !== el.dataset.id); save(); redraw();
-          toast("Scenario removed", "info", { label: "Undo", run: () => { S.scenarios.splice(i, 0, gone); save(); if (parse().path[0] === "routes") render(); } });
-          refocus("[data-act=savesc]");
-        };
-        acts.pick = (el) => { const fromCard = el.tagName === "BUTTON"; st.sel = el.dataset.id; redraw(); refocus(fromCard ? `button.un-card[data-id="${st.sel}"]` : `tr[data-id="${st.sel}"] .ts-rowlink`); };
-        acts.sort = (el) => { st.sort = el.dataset.k; redraw(); refocus(`[data-act=sort][data-k="${st.sort}"]`); };
+        acts.delsc = (el) => { drop(el.dataset.id); const f = $("[data-act=savesc]"); f && f.focus(); };
+        paint();
+        const on = $(".pl-item[aria-pressed=true]");
+        on && on.scrollIntoView({ block: "nearest", inline: "nearest" });
       },
     };
   }
@@ -982,10 +1038,10 @@
         <div class="un-stack-lg">
           <div class="un-card"><h3 class="un-h-xs">What they buy, and your margin</h3>
             <div class="ts-table-wrap"><table class="un-table"><thead><tr><th>Product</th><th class="un-num">Price paid</th><th class="un-num">Duty ${tip("tariff")}</th><th>Best route from India</th><th class="un-num">Your margin</th><th></th></tr></thead><tbody>
-            ${fits.map((f) => `<tr data-act="plan" data-p="${f.pid}"><td><a class="ts-rowlink" href="${hashFor("routes", { p: f.pid, cc: i.cc })}"><b>${esc(P(f.pid).name)}</b></a>${f.mine ? " " + loz("You export this", "new") : ""}<br><span class="ts-subtlest">HS ${P(f.pid).hs}</span></td><td class="un-num">${usd(f.price, 2)}/kg</td><td class="un-num">${f.m && f.m.tariff ? pct(f.m.tariff) : "0%"}</td><td>${esc(f.best.gateway.name)}<br><span class="ts-subtlest">${f.best.days} days to ${esc(f.best.dest)}</span></td><td class="un-num ${f.best.margin >= 0 ? "ts-pos" : "ts-neg"}">${pct(f.best.margin)}</td><td aria-hidden="true">${I("chevron-right")}</td></tr>`).join("")}
+            ${fits.map((f) => `<tr data-act="plan" data-p="${f.pid}"><td><a class="ts-rowlink" href="${hashFor("plan", { p: f.pid, cc: i.cc })}"><b>${esc(P(f.pid).name)}</b></a>${f.mine ? " " + loz("You export this", "new") : ""}<br><span class="ts-subtlest">HS ${P(f.pid).hs}</span></td><td class="un-num">${usd(f.price, 2)}/kg</td><td class="un-num">${f.m && f.m.tariff ? pct(f.m.tariff) : "0%"}</td><td>${esc(f.best.gateway.name)}<br><span class="ts-subtlest">${f.best.days} days to ${esc(f.best.dest)}</span></td><td class="un-num ${f.best.margin >= 0 ? "ts-pos" : "ts-neg"}">${pct(f.best.margin)}</td><td aria-hidden="true">${I("chevron-right")}</td></tr>`).join("")}
             </tbody></table></div></div>
           <div class="un-card"><div class="ts-card-head"><h3 class="un-h-xs">Shipments received, last 12 months</h3><span class="ts-subtlest">${i.hist.reduce((s, v) => s + v, 0)} shipments · sample data</span></div>
-            <div class="ts-hist" role="img" aria-label="Monthly shipments over the last 12 months: ${i.hist.map((v, k) => `${months[(now + 1 + k) % 12]} ${v}`).join(", ")}">${i.hist.map((v, k) => `<div><b>${v}</b><i style="height:${(v / maxH) * 100}%"></i><span>${months[(now + 1 + k) % 12].slice(0, 1)}</span></div>`).join("")}</div></div>
+            <div class="ts-hist" role="img" aria-label="Monthly shipments over the last 12 months: ${i.hist.map((v, k) => `${months[(now + 1 + k) % 12]} ${v}`).join(", ")}">${i.hist.map((v, k) => `<div><b>${v}</b><i style="height:${Math.round((v / maxH) * 72)}px"></i><span>${months[(now + 1 + k) % 12].slice(0, 1)}</span></div>`).join("")}</div></div>
           <div class="un-card"><h3 class="un-h-xs">Buying profile</h3><dl class="ts-kv"><dt>Business type</dt><dd>${esc(i.type)}</dd><dt>Importing since</dt><dd>${i.since}</dd><dt>Preferred payment</dt><dd>${esc(payName)}</dd><dt>Typical order</dt><dd>${esc(i.moq)}</dd><dt>Port of entry</dt><dd>${esc(c.port)}</dd><dt>Trade agreement ${tip("fta")}</dt><dd>${c.fta ? `India–${esc(c.name)} ${esc(c.fta)}: claim lower duty with a certificate of origin` : "None. Standard (MFN) duty applies"}</dd></dl></div>
         </div>
         <div class="un-stack-lg">
@@ -1003,7 +1059,7 @@
         acts.star = (el) => { toggleStar(i.id); const on = S.shortlist.includes(i.id); el.setAttribute("aria-pressed", on); el.innerHTML = I(on ? "star-fill" : "star"); };
         acts.contact = () => openContact(i);
         acts.pay = () => openPayment({ impId: i.id });
-        acts.plan = (el) => go(hashFor("routes", { p: el.dataset.p, cc: i.cc }));
+        acts.plan = (el) => go(hashFor("plan", { p: el.dataset.p, cc: i.cc }));
         acts.showpay = (el) => openPayDetail(el.dataset.id);
       },
     };
@@ -1308,11 +1364,11 @@
     if (t.length < 2) return [];
     const has = (x) => String(x).toLowerCase().includes(t), out = [];
     const first = (f) => (a, b) => String(f(b)).toLowerCase().startsWith(t) - String(f(a)).toLowerCase().startsWith(t); // prefix matches first
-    [...NAV, ["terms", "book", "Trade terms"]].filter(([, , l]) => has(l)).slice(0, 2).forEach(([pth, ic, l]) => out.push({ g: "Pages", ic, label: l, href: "#/" + pth }));
-    D.PRODUCTS.filter((x) => has(x.name) || x.hs.includes(t)).slice(0, 3).forEach((x) => out.push({ g: "Products", ic: "globe", label: `Markets for ${x.name}`, sub: `HS ${x.hs}`, href: hashFor("markets", { p: x.id }) }));
+    [...NAV, ["terms", "book", "Trade terms"]].filter(([p, , l]) => has(l) || (p === "plan" && has("markets route planner"))).slice(0, 2).forEach(([pth, ic, l]) => out.push({ g: "Pages", ic, label: l, href: "#/" + pth }));
+    D.PRODUCTS.filter((x) => has(x.name) || x.hs.includes(t)).slice(0, 3).forEach((x) => out.push({ g: "Products", ic: "globe", label: `Markets for ${x.name}`, sub: `HS ${x.hs}`, href: hashFor("plan", { p: x.id }) }));
     Object.entries(D.COUNTRIES).filter(([, c]) => has(c.name)).sort(first(([, c]) => c.name)).slice(0, 2).forEach(([cc, c]) => {
       const pid = myProducts().find((id) => T.market(id, cc));
-      if (pid) out.push({ g: "Markets", ic: "route", label: `Route to ${c.name}`, sub: `${P(pid).name}`, href: hashFor("routes", { p: pid, cc }) });
+      if (pid) out.push({ g: "Markets", ic: "route", label: `Route to ${c.name}`, sub: `${P(pid).name}`, href: hashFor("plan", { p: pid, cc }) });
       out.push({ g: "Markets", ic: "users", label: `Importers in ${c.name}`, href: hashFor("importers", { view: S.impView || "grid", cc }) });
     });
     D.IMPORTERS.filter((i) => has(i.name) || has(i.city)).sort(first((i) => i.name)).slice(0, 4).forEach((i) => out.push({ g: "Importers", ic: "users", label: i.name, sub: `${i.city}, ${C(i.cc).name}`, href: "#/importer/" + i.id }));
