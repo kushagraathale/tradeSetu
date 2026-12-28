@@ -150,36 +150,12 @@
     });
   }
 
-  // ---------------------------------------------------------------- maps
-  let maps = [];
   const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; };
-  function makeMap(el, items, { center = [22, 40], zoom = 2, fit = true } = {}) {
-    if (!window.L) { el.innerHTML = '<div class="ts-map-fallback">The map needs an internet connection to load. Switch to list or grid view to browse importers offline.</div>'; return null; }
-    const m = L.map(el, { worldCopyJump: true, scrollWheelZoom: true, minZoom: 1 }).setView(center, zoom);
-    el.classList.toggle("ts-map--dark", isDark());
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors', maxZoom: 18 }).addTo(m);
-    items.forEach((it) => {
-      const mk = L.marker([it.lat, it.lng], { title: it.name, icon: L.divIcon({ className: "", html: `<div class="ts-pin${it.verified ? "" : " ts-pin--muted"}"><span>${it.score}</span></div>`, iconSize: [28, 28], iconAnchor: [14, 28], popupAnchor: [0, -26] }) }).addTo(m);
-      mk.bindPopup(`<div class="un-stack" style="gap:4px;min-width:200px"><b>${esc(it.name)}</b><span class="ts-subtlest">${C(it.cc).flag} ${esc(it.city)}, ${esc(C(it.cc).name)}</span><span class="ts-subtlest">${usdM(it.importM)} imports / yr · ${it.verified ? "Verified buyer" : "Unverified"}</span><a href="#/importer/${it.id}">View importer</a></div>`);
-      it._mk = mk;
-    });
-    let alive = true;
-    m.on("unload", () => { alive = false; });
-    const frame = () => {
-      if (!alive || !el.isConnected) return; // map was removed by a re-render
-      m.invalidateSize({ animate: false });
-      if (fit && items.length > 1) m.fitBounds(L.latLngBounds(items.map((i) => [i.lat, i.lng])), { padding: [40, 40], maxZoom: 5, animate: false });
-      else if (fit && items.length === 1) m.setView([items[0].lat, items[0].lng], 4, { animate: false });
-    };
-    frame();
-    requestAnimationFrame(frame);
-    maps.push(m);
-    return m;
-  }
-  const dropMaps = () => { maps.forEach((m) => m.remove()); maps = []; };
 
   // ---------------------------------------------------------------- router
-  let acts = {}, ins = {}, lastPath = null;
+  // live: repaints the screen in place. Screens that paint in parts set it; the others are rendered again.
+  let acts = {}, ins = {}, lastPath = null, live = null;
+  const refresh = () => (live ? live() : render());
   function parse() {
     const h = location.hash.replace(/^#\/?/, "");
     const [p, qs] = h.split("?");
@@ -188,32 +164,41 @@
   const go = (h) => { if (location.hash === h) render(); else location.hash = h; };
   const setQuery = (path, params) => history.replaceState(null, "", hashFor(path, params));
 
-  // Planning is open to everyone so exporters can see the payoff before the paperwork.
-  // Contacts, messaging and payments need a verified exporter.
-  const GATED = ["importers", "inbox", "payments"];
+  // Planning and buyer previews are open to everyone, so exporters see the payoff before the paperwork.
+  // Names, messages and payments need a verified exporter.
   const NAV = [
     ["", "home", "Overview"],
-    ["onboard", "shield", "Verification"],
     ["plan", "route", "Plan"],
-    ["importers", "users", "Importers"],
-    ["inbox", "message", "Messages"],
-    ["payments", "wallet", "Payments"],
+    ["buyers", "users", "Buyers"],
+    ["deals", "message", "Deals"],
+    ["licences", "shield", "Licences"],
   ];
+  // Earlier addresses, so old links and bookmarks keep working.
+  const MOVED = { markets: "plan", routes: "plan", importers: "buyers", importer: "buyers", inbox: "deals", payments: "deals", onboard: "licences" };
+  function forward() {
+    const { path, q } = parse(), to = MOVED[path[0]];
+    if (!to) return;
+    const o = Object.fromEntries(q), old = byRef(path[0] === "importer" ? path[1] : o.t);
+    if (to === "buyers" && o.sort === "imports") o.m = "size";
+    if (old) o[to === "deals" ? "d" : "b"] = buyerRef(old);
+    ["sort", "view", "t"].forEach((k) => delete o[k]);
+    setQuery(to, o);
+  }
   function renderChrome(section) {
-    const unread = Object.values(S.threads).filter((t) => t.unread).length;
+    const unread = Object.values(S.threads).filter((t) => t.unread).length, waiting = S.payments.filter((x) => x.status === "awaiting").length;
     $("#side").innerHTML = `<div class="un-sidenav-header"><span class="un-tile un-tile--blue">${I("globe", 18)}</span><div><b>${esc(S.form.company || "Your export desk")}</b><small>${listed() ? "Listed exporter · " + esc(S.exporterId) : "Not verified yet"}</small></div></div>` +
       NAV.map(([p, icon, label]) => {
         const sel = section === p;
         let badge = "";
-        if (p === "onboard" && !listed()) badge = `<span class="un-badge ts-navdot">${S.status === "failed" ? "Fix" : "Start"}</span>`;
-        if (p === "inbox" && unread) badge = `<span class="un-badge un-badge--primary">${unread}</span>`;
-        if (p === "payments" && S.payments.filter((x) => x.status === "awaiting").length) badge = `<span class="un-badge">${S.payments.filter((x) => x.status === "awaiting").length}</span>`;
-        const lock = !listed() && GATED.includes(p) ? `<span class="ts-navlock" title="Unlocks after verification">${I("lock", 14)}<span class="ts-sr">, locked until you're verified</span></span>` : "";
+        if (p === "licences" && !listed()) badge = `<span class="un-badge ts-navdot">${S.status === "failed" ? "Fix" : "Start"}</span>`;
+        if (p === "deals" && unread) badge = `<span class="un-badge un-badge--primary">${unread}<span class="ts-sr"> new</span></span>`;
+        else if (p === "deals" && waiting) badge = `<span class="un-badge">${waiting}<span class="ts-sr"> waiting for payment</span></span>`;
+        const lock = p === "deals" && !listed() ? `<span class="ts-navlock" title="Opens after verification">${I("lock", 14)}<span class="ts-sr">, locked until you're verified</span></span>` : "";
         return `<a class="un-navitem${sel ? " un-navitem--selected" : ""}" href="#/${p}"${sel ? ' aria-current="page"' : ""}>${I(icon)}${label}${badge || lock}</a>`;
       }).join("") +
       `<a class="un-navitem${section === "terms" ? " un-navitem--selected" : ""}" href="#/terms" style="margin-top:auto"${section === "terms" ? ' aria-current="page"' : ""}>${I("book")}Trade terms</a>` +
       `<div class="ts-side-foot ts-subtlest" style="margin-top:0">Prototype with sample data.<span class="ts-side-more"> Licence checks and payments run in sandbox mode.</span></div>`;
-    $("#status-pill").innerHTML = listed() ? `<a href="#/onboard" style="text-decoration:none">${loz("Listed exporter", "success")}</a>` : `<a href="#/onboard" style="text-decoration:none">${loz(S.status === "failed" ? "Verification failed" : "Not verified", S.status === "failed" ? "removed" : "moved")}</a>`;
+    $("#status-pill").innerHTML = listed() ? `<a href="#/licences" style="text-decoration:none">${loz("Listed exporter", "success")}</a>` : `<a href="#/licences" style="text-decoration:none">${loz(S.status === "failed" ? "Verification failed" : "Not verified", S.status === "failed" ? "removed" : "moved")}</a>`;
     $("#me-avatar").textContent = B.user ? initials(S.form.company || B.user.email.split("@")[0]) || "EX" : S.form.company ? initials(S.form.company) : "EX";
     const ab = $("#account-btn");
     if (ab) { ab.disabled = !B.enabled; ab.setAttribute("aria-label", !B.enabled ? "Guest (accounts are off)" : B.user ? `Account: ${B.user.email}` : "Sign in"); ab.dataset.sync = B.user ? syncState : "guest"; }
@@ -222,30 +207,19 @@
   // Phone header search: open state lives on the top bar.
   function closeSearch() { $(".ts-topnav").classList.remove("is-searching"); $("#search-btn").setAttribute("aria-expanded", "false"); }
 
-  // Elements made inert while the phone filter sheet is open; released on close and on every render.
-  let sheetInert = [];
-  function releaseSheet() { sheetInert.forEach((x) => (x.inert = false)); sheetInert = []; }
-
   function render() {
-    dropMaps();
     closeSearch();
-    releaseSheet();
-    acts = {}; ins = {};
-    // Markets and Route planner became one Plan screen; old links and bookmarks keep working.
-    const old = parse();
-    if (["markets", "routes"].includes(old.path[0])) setQuery("plan", Object.fromEntries([...old.q].filter(([k]) => k !== "sort")));
+    acts = {}; ins = {}; live = null; openDeal = null;
+    forward();
     const { path, q } = parse();
-    const section = path[0] === "importer" ? "importers" : path[0] || "";
+    const section = path[0] || "";
     const key = path.join("/");
     let out;
-    if ([...GATED, "importer"].includes(path[0]) && !listed()) out = lockedView(path[0]);
-    else if (!path[0]) out = overview();
-    else if (path[0] === "onboard") out = onboard();
+    if (!path[0]) out = overview();
     else if (path[0] === "plan") out = plan(q);
-    else if (path[0] === "importers") out = importers(q);
-    else if (path[0] === "importer") out = importerDetail(path[1]);
-    else if (path[0] === "inbox") out = inbox(q);
-    else if (path[0] === "payments") out = payments();
+    else if (path[0] === "buyers") out = buyers(q);
+    else if (path[0] === "deals") out = listed() ? deals(q) : lockedDeals();
+    else if (path[0] === "licences") out = licences();
     else if (path[0] === "terms") out = terms();
     else out = { html: `<div class="ts-page"><div class="un-empty"><h1 class="un-h-m">Page not found</h1><a class="un-btn un-btn--primary" href="#/">Go to overview</a></div></div>` };
     view.innerHTML = out.html;
@@ -282,24 +256,17 @@
   view.addEventListener("change", (e) => { const n = e.target.closest("[data-ch]"); if (n && ins[n.dataset.ch]) ins[n.dataset.ch](n, e); });
 
   // ---------------------------------------------------------------- locked
-  // Each locked page says what opens there, not the same text three times.
-  const LOCKED = {
-    importers: ["Importers", "users", "See who buys your product", "The directory lists each importer's city, yearly volume, usual order and way of paying, with a named contact."],
-    inbox: ["Messages", "message", "Write to importers here", "Send an introduction, a quote or your certificates, and keep each buyer's replies in one conversation."],
-    payments: ["Payments", "wallet", "Ask for payment here", "Request a Letter of Credit, an advance, escrow or a payment link, and follow each request until you are paid."],
-  };
-  function lockedView(sec) {
-    const [name, icon, head, what] = LOCKED[sec === "importer" ? "importers" : sec];
-    acts.sample = () => { useSample(); go("#/onboard"); };
+  function lockedDeals() {
+    acts.sample = () => { useSample(); go("#/licences"); };
     return {
-      title: name,
-      html: `<div class="ts-page"><div class="un-card un-card--flat"><div class="un-empty"><span class="un-tile un-tile--xl un-tile--subtle">${I(icon, 28)}</span><h1 class="un-h-m">${head}</h1><p>${what} It opens once your IEC, GSTIN, RCMC and AD code are checked, which takes about two minutes.</p><div class="un-row" style="justify-content:center"><a class="un-btn un-btn--primary" href="#/onboard">${I("shield")}${S.status === "new" ? "Start verification" : "Continue verification"}</a><a class="un-btn un-btn--default" href="#/plan">${I("route")}Plan a shipment</a></div><button class="un-btn un-btn--link" data-act="sample">Or try with a sample exporter</button></div></div></div>`,
+      title: "Deals",
+      html: `<div class="pl pl--one"><div class="pl-top"><h1>Deals</h1></div><div class="pl-card pl-empty"><h2>Your deals will be here</h2><p class="ts-muted">Each buyer gets one deal, with your messages, payment and route together. Deals open once your GSTIN, IEC, RCMC and AD code are checked.</p><div class="pl-btns"><a class="un-btn un-btn--primary pl-btn" href="#/licences">${I("shield")}${S.status === "new" ? "Start verification" : "Continue verification"}</a><a class="un-btn un-btn--default pl-btn" href="#/buyers">${I("users")}Look at buyers</a></div><button type="button" class="un-btn un-btn--link" data-act="sample">Or try with a sample exporter</button></div></div>`,
     };
   }
 
   // ---------------------------------------------------------------- overview
   function overview() {
-    acts.sample = () => { useSample(); go("#/onboard"); };
+    acts.sample = () => { useSample(); go("#/licences"); };
     if (!listed()) {
       const nCountries = new Set(D.IMPORTERS.map((i) => i.cc)).size;
       return {
@@ -309,20 +276,20 @@
           <div class="un-stack-lg" style="gap:20px">
             ${loz("Exporter onboarding", "new")}
             <h1>Export from India with verified buyers and the most profitable routes</h1>
-            <p>Get listed as a verified exporter, see which countries want your product, compare every port and lane by profit, then contact importers and set up payment in one place.</p>
-            <div class="un-row"><a class="un-btn un-btn--primary un-btn--large" href="#/onboard">${I("shield")}${S.status === "new" ? "Start verification" : "Continue verification"}</a><a class="un-btn un-btn--default un-btn--large" href="#/plan">${I("route")}Plan a shipment first</a></div>
+            <p>Get listed as a verified exporter, see which countries want your product, compare every port and lane by profit, then write to buyers and set up payment in one place.</p>
+            <div class="un-row"><a class="un-btn un-btn--primary un-btn--large" href="#/licences">${I("shield")}${S.status === "new" ? "Start verification" : "Continue verification"}</a><a class="un-btn un-btn--default un-btn--large" href="#/plan">${I("route")}Plan a shipment first</a></div>
             ${(() => { const r = T.rankMarkets("spices", "mumbai")[0]; return `<a class="ts-preview" href="${hashFor("plan", { p: "spices", cc: r.cc })}"><span class="ts-subtlest">For example</span><b>Pepper &amp; dried chilli to ${esc(r.country.name)}: about ${inrN(r.best.profit * T.FX.USD)} profit per container via ${esc(r.best.gateway.name.split(" (")[0])}</b><span class="ts-subtlest">Sample figures. See the route ${I("arrow-right", 14)}</span></a>`; })()}
             <button class="un-btn un-btn--link" style="align-self:flex-start" data-act="sample">Or try everything with a sample exporter</button>
           </div>
           <div class="un-card">
             <h3 class="un-h-s">How it works</h3>
             <ol class="ts-steps-list">
-              ${[["shield", "Verify your licences", "IEC, GSTIN, RCMC and AD code are checked, then you are listed."], ["globe", "Find where to export", "Markets ranked by demand, growth, tariffs and margin."], ["route", "Pick the most profitable route", "Every Indian port and airport compared by landed profit."], ["users", "Connect and get paid", "Contact importers and send a Letter of Credit, wire, escrow or payment link."]].map(([ic, t, d], i) => `<li><span class="un-tile un-tile--s ${["un-tile--blue", "un-tile--teal", "un-tile--purple", "un-tile--green"][i]}">${I(ic, 14)}</span><div><b>${t}</b><span class="ts-muted">${d}</span></div></li>`).join("")}
+              ${[["shield", "Verify your licences", "IEC, GSTIN, RCMC and AD code are checked, then you are listed."], ["globe", "Find where to export", "Markets ranked by demand, growth, tariffs and margin."], ["route", "Pick the most profitable route", "Every Indian port and airport compared by landed profit."], ["users", "Connect and get paid", "Write to buyers and send a Letter of Credit, wire, escrow or payment link."]].map(([ic, t, d], i) => `<li><span class="un-tile un-tile--s ${["un-tile--blue", "un-tile--teal", "un-tile--purple", "un-tile--green"][i]}">${I(ic, 14)}</span><div><b>${t}</b><span class="ts-muted">${d}</span></div></li>`).join("")}
             </ol>
           </div>
         </section>
         <div class="ts-cols ts-cols-3">
-          <div class="un-card un-card--flat"><div class="un-kpi-label">Importers in the directory</div><div class="un-kpi-value">${D.IMPORTERS.length}</div><span class="ts-subtlest">across ${nCountries} countries</span></div>
+          <div class="un-card un-card--flat"><div class="un-kpi-label">Buyers in the directory</div><div class="un-kpi-value">${D.IMPORTERS.length}</div><span class="ts-subtlest">across ${nCountries} countries</span></div>
           <div class="un-card un-card--flat"><div class="un-kpi-label">Product categories</div><div class="un-kpi-value">${D.PRODUCTS.length}</div><span class="ts-subtlest">mapped to HS codes and export councils</span></div>
           <div class="un-card un-card--flat"><div class="un-kpi-label">Routes compared per shipment</div><div class="un-kpi-value">${D.PORTS.length + D.AIRPORTS.length}</div><span class="ts-subtlest">${D.PORTS.length} sea ports, ${D.AIRPORTS.length} air cargo hubs</span></div>
         </div></div>`,
@@ -337,9 +304,9 @@
     return {
       title: "Overview",
       html: `<div class="ts-page">
-      <div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:6px"><h1>${esc(S.form.company)}</h1><div class="un-row">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)} · verified ${new Date(S.verifiedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div></div><div class="un-row"><a class="un-btn un-btn--default" href="#/plan">${I("route")}Plan a shipment</a><a class="un-btn un-btn--primary" href="#/importers">${I("users")}Browse importers</a></div></div></div>
+      <div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:6px"><h1>${esc(S.form.company)}</h1><div class="un-row">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)} · verified ${new Date(S.verifiedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</span></div></div><div class="un-row"><a class="un-btn un-btn--default" href="#/plan">${I("route")}Plan a shipment</a><a class="un-btn un-btn--primary" href="#/buyers">${I("users")}See buyers</a></div></div></div>
       <div class="ts-cols ts-cols-4">
-        <div class="un-card"><div class="un-kpi-label">Matched importers</div><div class="un-kpi-value">${matched.length}</div><span class="ts-subtlest">buying ${prods.length === 1 ? "your product" : "your " + prods.length + " products"}</span></div>
+        <div class="un-card"><div class="un-kpi-label">Matched buyers</div><div class="un-kpi-value">${matched.length}</div><span class="ts-subtlest">buying ${prods.length === 1 ? "your product" : "your " + prods.length + " products"}</span></div>
         <div class="un-card"><div class="un-kpi-label">Top market</div><div class="un-kpi-value">${best.country.flag} ${esc(best.country.name.replace("United ", "U. "))}</div><span class="ts-subtlest">${esc(P(best.pid).name)} · score ${best.score}</span></div>
         <div class="un-card"><div class="un-kpi-label">Best route margin</div><div class="un-kpi-value">${pct(best.best.margin)}</div><span class="ts-subtlest">${inrN(best.best.profit * T.FX.USD)} profit per container via ${esc(best.best.gateway.name.split(" (")[0])}</span></div>
         <div class="un-card"><div class="un-kpi-label">Payments awaiting</div><div class="un-kpi-value">${awaiting.length}</div><span class="ts-subtlest">${awaiting.length ? usd(awaiting.reduce((s, p) => s + p.amount * (T.FX[p.currency] / T.FX.USD), 0)) + " outstanding" : "No open requests"}</span></div>
@@ -350,13 +317,13 @@
         ${top.slice(0, 6).map((r) => `<tr data-act="goroute" data-p="${r.pid}" data-cc="${r.cc}"><td class="ts-nowrap"><span class="ts-flag">${r.country.flag}</span> <a class="ts-rowlink" href="${hashFor("plan", { p: r.pid, cc: r.cc })}">${esc(r.country.name)}</a></td><td>${esc(P(r.pid).name)}</td><td class="un-num">${usdM(r.demand)}</td><td class="un-num">${pct(r.growth)}</td><td class="ts-nowrap"><span class="ts-inl">${r.best.mode === "sea" ? I("route", 14) : I("plane", 14)} ${esc(r.best.gateway.name)}</span></td><td class="un-num ${r.best.margin >= 0 ? "ts-pos" : "ts-neg"}">${pct(r.best.margin)}</td><td>${meter(r.score)}</td></tr>`).join("")}
         </tbody></table></div>
       </div>
-      <div class="un-stack-lg"><div class="ts-card-head"><h2 class="un-h-s">Recommended importers</h2><a class="un-link" href="#/importers">Open directory</a></div><div class="ts-imp-grid">${recs.map(impCard).join("")}</div></div>
+      <div class="un-stack-lg"><div class="ts-card-head"><h2 class="un-h-s">Recommended buyers</h2><a class="un-link" href="#/buyers">See all buyers</a></div><div class="ts-imp-grid">${recs.map(buyerCard).join("")}</div></div>
       </div>`,
-      mount() { acts.goroute = (el) => go(hashFor("plan", { p: el.dataset.p, cc: el.dataset.cc })); wireImpCards(); },
+      mount() { acts.goroute = (el) => go(hashFor("plan", { p: el.dataset.p, cc: el.dataset.cc })); wireBuyerCards(); },
     };
   }
 
-  // ---------------------------------------------------------------- onboarding
+  // ---------------------------------------------------------------- licences
   // Verification flow in Hindi or Marathi (js/i18n.js, draft translations). Other pages stay in English for now.
   const LANGS = [["en", "English"], ["hi", "हिन्दी"], ["mr", "मराठी"]];
   const lang = () => (S.lang === "hi" || S.lang === "mr" ? S.lang : "en");
@@ -367,9 +334,8 @@
     return out;
   }
 
-  const STEPS = ["Business details", "Licences", "Products", "Verify"];
   const DOCS = [["iec", "IEC certificate", "Download it from the DGFT portal"], ["gst", "GST registration certificate", "Form GST REG-06"], ["rcmc", "RCMC certificate", "Issued by your Export Promotion Council"], ["ad", "AD code registration letter", "From your authorised dealer bank"]];
-  let tried = {};
+  let tried = {}; // fields whose missing or wrong value should show
 
   function useSample() {
     const pan = "AAKCS4821M", g = "27" + pan + "1Z";
@@ -380,33 +346,36 @@
     save();
   }
 
-  function stepErrors(step) {
+  // Everything still missing or wrong, by field id.
+  function licErrors() {
     const f = S.form, e = {};
-    if (step === 0) {
-      if (!f.company || f.company.trim().length < 3) e.company = t("Enter your registered company name.");
-      if (!T.V.pan(f.pan || "")) e.pan = t("PAN has 10 characters: 5 letters, 4 digits, 1 letter (e.g. AAKCS4821M).");
-      if (!T.V.iec(f.iec || "", null)) e.iec = t("IEC has 10 characters.");
-      else if (T.V.pan(f.pan || "") && f.iec !== f.pan) e.iec = t("Your IEC must match your PAN. DGFT has issued PAN-based IECs since 2017.");
-      if (!T.V.gstin(f.gstin || "", null)) e.gstin = t("This GSTIN is not valid. Check the 15 characters, including the last check digit.");
-      else if (T.V.pan(f.pan || "") && f.gstin.slice(2, 12) !== f.pan) e.gstin = t("Characters 3 to 12 of the GSTIN must be your PAN.");
-      if (!T.V.email(f.email || "")) e.email = t("Enter a valid email address.");
-      if (!T.V.phone(f.phone || "")) e.phone = t("Enter a 10-digit Indian mobile number.");
-    }
-    if (step === 1) {
-      if (!f.epc) e.epc = t("Choose the council that issued your RCMC.");
-      if (!T.V.rcmc(f.rcmcNo || "")) e.rcmcNo = t("Enter your RCMC number.");
-      if (!f.rcmcValid || new Date(f.rcmcValid) < new Date()) e.rcmcValid = t("The RCMC must be valid today. Renew it with your council if it has expired.");
-      if (!f.bank) e.bank = t("Choose your AD bank.");
-      if (!T.V.adcode(f.adcode || "")) e.adcode = t("The AD code has 14 digits.");
-      DOCS.forEach(([k, n]) => { if (!S.docs[k]) e["doc_" + k] = t("Upload your {x}.", t(n)); });
-    }
-    if (step === 2) {
-      if (!S.products.length) e.products = t("Pick at least one product you export.");
-      extraLicences().forEach((l) => { if (!S.docs["lic_" + l.replace(/\W+/g, "_")]) e["lic_" + l] = t("Upload your {x}.", l); });
-    }
+    if (!f.company || f.company.trim().length < 3) e.company = t("Enter your registered company name.");
+    if (!T.V.gstin(f.gstin || "", null)) e.gstin = t("This GSTIN is not valid. Check the 15 characters, including the last check digit.");
+    else if (!T.V.pan(f.pan || "") || f.iec !== f.pan) e.gstin = t("The PAN inside this GSTIN is not valid. Check characters 3 to 12.");
+    if (!T.V.email(f.email || "")) e.email = t("Enter a valid email address.");
+    if (!T.V.phone(f.phone || "")) e.phone = t("Enter a 10-digit Indian mobile number.");
+    if (!f.epc) e.epc = t("Choose the council that issued your RCMC.");
+    if (!T.V.rcmc(f.rcmcNo || "")) e.rcmcNo = t("Enter your RCMC number.");
+    if (!f.rcmcValid || !(new Date(f.rcmcValid) > new Date())) e.rcmcValid = t("The RCMC must be valid today. Renew it with your council if it has expired.");
+    if (!f.bank) e.bank = t("Choose your AD bank.");
+    if (!T.V.adcode(f.adcode || "")) e.adcode = t("The AD code has 14 digits.");
+    DOCS.forEach(([k, n]) => { if (!S.docs[k]) e["doc_" + k] = t("Upload your {x}.", t(n)); });
+    if (!S.products.length) e.products = t("Pick at least one product you export.");
+    extraLicences().forEach((l) => { if (!S.docs[licKey(l)]) e["doc_" + licKey(l)] = t("Upload your {x}.", l); });
     return e;
   }
   const extraLicences = () => [...new Set(S.products.map((p) => P(p).licence).filter(Boolean))];
+  const licKey = (l) => "lic_" + l.replace(/\W+/g, "_");
+  // The checklist: each line is done when none of its fields has an error.
+  function licItems() {
+    const e = licErrors();
+    return [
+      { k: "biz", name: t("Your business"), ids: ["gstin", "company", "email", "phone"] },
+      { k: "prod", name: t("What do you export?"), ids: ["products"] },
+      ...DOCS.map(([k, n]) => ({ k, name: t(n), ids: { rcmc: ["epc", "rcmcNo", "rcmcValid", "doc_rcmc"], ad: ["bank", "adcode", "doc_ad"] }[k] || ["doc_" + k] })),
+      ...extraLicences().map((l) => ({ k: licKey(l), name: l, ids: ["doc_" + licKey(l)] })),
+    ].map((x) => ({ ...x, done: !x.ids.some((id) => e[id]) }));
+  }
 
   // Help for exporters who don't have a licence yet: who issues it, what to send, roughly how long.
   const HOWTO = {
@@ -423,134 +392,166 @@
   };
   const howto = (k) => { const h = HOWTO[k]; return `<details class="ts-howto"><summary>${I("help", 16)}${esc(t(h.q))}</summary><ol>${h.steps.map((x) => `<li>${esc(t(x))}</li>`).join("")}</ol><p class="ts-subtlest">${h.links.map(([l, u]) => `<a class="un-link" href="${u}" target="_blank" rel="noopener">${esc(l)}</a>`).join(" · ")} · ${t("Your details so far are saved on this device; come back when you have it.")}</p></details>`; };
 
-  function upload(key, name, hint, err) {
-    const d = S.docs[key];
-    return `<div class="un-stack" style="gap:4px"><label class="ts-upload" data-done="${!!d}"><span class="un-tile un-tile--s ${d ? "un-tile--green" : "un-tile--subtle"}">${I(d ? "check" : "file", 14)}</span><div><b>${esc(t(name))}</b><span class="ts-subtlest">${d ? esc(d.name) + " · " + Math.max(1, Math.round(d.size / 1024)) + " KB" : esc(t(hint)) + " · " + t("PDF, JPG or PNG")}</span></div><span class="un-btn un-btn--default un-btn--compact">${d ? t("Replace") : t("Upload")}</span><input type="file" accept=".pdf,image/*" data-ch="doc" data-doc="${key}" aria-label="${esc(t("Upload"))}: ${esc(t(name))}"></label>${err ? `<span class="un-helper un-helper--error">${I("error", 14)}${esc(err)}</span>` : ""}</div>`;
-  }
+  let licOpen = null, lastChecks = null, verifying = false; // the open paper, the latest results, and whether checks are running
 
-  function onboard() {
-    if (listed()) return onboardDone();
-    const step = Math.min(S.step, 3);
+  function licences() {
+    if (listed()) return licencesDone();
     const f = S.form;
-    const errs = tried[step] ? stepErrors(step) : {};
-    const tracker = `<ol class="un-tracker" style="list-style:none;margin:0;padding:0">${STEPS.map((s, i) => `<li class="un-step${i < step ? " un-step--done" : i === step ? " un-step--current" : ""}"${i === step ? ' aria-current="step"' : ""}><div class="un-step-line"><span></span><i></i></div>${t(s)}</li>`).join("")}</ol>`;
-    let body = "";
-    if (step === 0) {
-      const ent = T.V.pan(f.pan || "") ? T.ENTITY[f.pan[3]] : "";
-      body = `<div class="ts-form-grid">
-        <div class="ts-span-2">${field({ id: "company", label: t("Registered company name"), req: true, value: f.company, ph: t("As on your GST certificate"), err: errs.company, attrs: 'data-in="f" autocomplete="organization"' })}</div>
-        ${field({ id: "pan", label: `PAN ${tip("pan")}`, req: true, value: f.pan, ph: "AAKCS4821M", err: errs.pan, help: ent ? t("Entity type: {x}", ent) : t("Your business PAN"), attrs: 'data-in="f" maxlength="10" style="text-transform:uppercase"' })}
-        ${field({ id: "iec", label: `${t("Importer-Exporter Code (IEC)")} ${tip("iec")}`, req: true, value: f.iec, ph: t("Same as PAN"), err: errs.iec, help: t("Since 2017 your IEC is the same as your PAN."), attrs: 'data-in="f" maxlength="10" style="text-transform:uppercase"' })}
-        ${field({ id: "gstin", label: `GSTIN ${tip("gstin")}`, req: true, value: f.gstin, ph: "27AAKCS4821M1ZW", err: errs.gstin, help: f.gstin && T.V.gstin(f.gstin, null) ? t("Registered in {x}", D.STATES[f.gstin.slice(0, 2)]) : t("15 characters, from your GST certificate"), attrs: 'data-in="f" maxlength="15" style="text-transform:uppercase"' })}
-        ${select({ id: "dispatch", label: t("Goods dispatched from"), value: f.dispatch || "mumbai", options: D.DISPATCH.map((d) => [d.id, d.name]), help: t("Used to cost the trip to each port."), attrs: 'data-ch="f"' })}
-        ${field({ id: "email", label: t("Business email"), req: true, type: "email", value: f.email, ph: "exports@company.in", err: errs.email, attrs: 'data-in="f" autocomplete="email"' })}
-        ${field({ id: "phone", label: t("Mobile number"), req: true, type: "tel", value: f.phone, ph: "+91 98200 41234", err: errs.phone, attrs: 'data-in="f" autocomplete="tel"' })}
-        <div class="ts-span-2">${field({ id: "address", label: t("Registered address"), value: f.address, ph: t("Street, city, PIN code"), area: true, attrs: 'data-in="f"' })}</div>
-      </div>`;
-    } else if (step === 1) {
-      body = `<div class="un-stack-lg" style="gap:24px">
-        <div class="un-stack"><h3 class="un-h-xs">${t("Registration-cum-Membership Certificate (RCMC)")} ${tip("rcmc")}</h3>
-        <div class="ts-form-grid">
-          ${select({ id: "epc", label: `${t("Export Promotion Council")} ${tip("epc")}`, req: true, value: f.epc || "", options: [["", t("Choose a council")], ...D.EPCS.map((e) => [e, e])], attrs: 'data-ch="f"' })}
-          ${field({ id: "rcmcNo", label: t("RCMC number"), req: true, value: f.rcmcNo, ph: "SB/RCMC/2024/118204", err: errs.rcmcNo, attrs: 'data-in="f"' })}
-          ${field({ id: "rcmcValid", label: t("Valid until"), req: true, type: "date", value: f.rcmcValid, err: errs.rcmcValid, attrs: 'data-in="f"' })}
-        </div>${errs.epc ? `<span class="un-helper un-helper--error">${I("error", 14)}${errs.epc}</span>` : ""}
-        ${howto("rcmc")}</div>
-        <div class="un-stack"><h3 class="un-h-xs">${t("Authorised Dealer (AD) bank")} ${tip("ad")}</h3>
-        <div class="ts-form-grid">
-          ${select({ id: "bank", label: t("AD bank"), req: true, value: f.bank || "", options: [["", t("Choose your bank")], ...D.BANKS.map((b) => [b, b])], attrs: 'data-ch="f"' })}
-          ${field({ id: "adcode", label: t("AD code"), req: true, value: f.adcode, ph: t("14 digits"), err: errs.adcode, help: t("Registered with ICEGATE for your port of export."), attrs: 'data-in="f" inputmode="numeric" maxlength="14"' })}
-        </div>${errs.bank ? `<span class="un-helper un-helper--error">${I("error", 14)}${errs.bank}</span>` : ""}
-        ${howto("ad")}</div>
-        <div class="un-stack"><h3 class="un-h-xs">${t("Documents")}</h3><div class="ts-form-grid">${DOCS.map(([k, n, h]) => upload(k, n, h, errs["doc_" + k])).join("")}</div>
-        <span class="ts-subtlest">${t("Files stay on this device in the prototype. Only file names are saved.")}</span></div>
-      </div>`;
-    } else if (step === 2) {
-      const extra = extraLicences();
-      body = `<div class="un-stack-lg" style="gap:24px"><div class="un-stack"><h3 class="un-h-xs">${t("What do you export?")}</h3><span class="ts-muted">${t("We use HS codes {x} to match you with markets and importers.", tip("hs"))}</span>
-        <div class="ts-pick">${D.PRODUCTS.map((p) => `<label><span class="un-check"><input type="checkbox" data-ch="prod" value="${p.id}"${S.products.includes(p.id) ? " checked" : ""}><span class="un-box">${I("check", 12)}</span></span><span><b>${esc(p.name)}</b><br><span class="ts-subtlest">HS ${p.hs} · ${esc(p.epc)}</span></span></label>`).join("")}</div>
-        ${errs.products ? `<span class="un-helper un-helper--error">${I("error", 14)}${errs.products}</span>` : ""}</div>
-        ${extra.length ? `<div class="un-stack"><h3 class="un-h-xs">${t("Product licences")}</h3><span class="ts-muted">${t("Your products need these licences for export.")}</span><div class="ts-form-grid">${extra.map((l) => upload("lic_" + l.replace(/\W+/g, "_"), l, t("Required for {x}", S.products.filter((p) => P(p).licence === l).map((p) => P(p).name).join(", ")), errs["lic_" + l])).join("")}</div></div>` : ""}
-        ${S.products.some((p) => P(p).epc !== f.epc) && f.epc ? `<div class="un-section-msg">${I("info", 24)}<div class="un-section-msg-body"><h4>${t("Check your RCMC council")}</h4><p>${t("Your RCMC is from {a}. Some products you picked usually register with {b}. A FIEO RCMC also works for multi-product exporters.", { a: esc(f.epc), b: esc([...new Set(S.products.map((p) => P(p).epc).filter((e) => e !== f.epc))].join(t(" or "))) })}</p></div></div>` : ""}
-      </div>`;
-    } else {
-      body = verifyBody();
+    // The PAN sits inside the GSTIN, and an IEC issued since 2017 is the PAN, so one number fills in all three.
+    const fromGstin = () => { if (T.V.gstin(f.gstin || "", null)) f.pan = f.iec = f.gstin.slice(2, 12); };
+    fromGstin();
+    let checksHtml = "";
+    const errText = (id) => (tried[id] && licErrors()[id]) || "";
+    const errLine = (id) => (errText(id) ? `<span class="un-helper un-helper--error">${I("error", 14)}${esc(errText(id))}</span>` : "");
+    const fileBtn = (k, name) => `<label class="un-btn un-btn--default pl-btn pl-file">${S.docs[k] ? t("Replace") : t("Upload")}<input type="file" id="up-${k}" accept=".pdf,image/*" data-ch="doc" data-doc="${k}" aria-label="${esc(S.docs[k] ? t("Replace") : t("Upload"))}: ${esc(name)}"></label>`;
+    const fileLine = (k, hint) => { const d = S.docs[k]; return d ? `${esc(d.name)}, ${Math.max(1, Math.round(d.size / 1024))} KB` : `${esc(hint)}. ${t("PDF, JPG or PNG")}`; };
+    const FIELDS = {
+      rcmc: () => `${select({ id: "epc", label: `${t("Export Promotion Council")} ${tip("epc")}`, req: true, value: f.epc || "", options: [["", t("Choose a council")], ...D.EPCS.map((e) => [e, e])], attrs: 'data-ch="f"' })}
+        ${field({ id: "rcmcNo", label: t("RCMC number"), req: true, value: f.rcmcNo, ph: "SB/RCMC/2024/118204", err: errText("rcmcNo"), attrs: 'data-in="f"' })}
+        ${field({ id: "rcmcValid", label: t("Valid until"), req: true, type: "date", value: f.rcmcValid, err: errText("rcmcValid"), attrs: 'data-in="f"' })}`,
+      ad: () => `${select({ id: "bank", label: t("AD bank"), req: true, value: f.bank || "", options: [["", t("Choose your bank")], ...D.BANKS.map((b) => [b, b])], attrs: 'data-ch="f"' })}
+        ${field({ id: "adcode", label: t("AD code"), req: true, value: f.adcode, ph: t("14 digits"), err: errText("adcode"), help: t("Registered with ICEGATE for your port of export."), attrs: 'data-in="f" inputmode="numeric" maxlength="14"' })}`,
+    };
+    const summary = { rcmc: () => `${esc(f.epc)}, ${esc(f.rcmcNo)}`, ad: () => `${esc(f.bank)}, ${esc(f.adcode)}` };
+    // A paper that needs only its file has the upload button on the line. RCMC and AD code open to show their fields.
+    function paper(item, hint, term) {
+      const { k, name, done } = item, long = !!FIELDS[k], open = long && licOpen === k;
+      return `<li class="pl-box pl-paper" id="item-${k}"><span class="un-tile ${done ? "un-tile--green" : "un-tile--blue"}" aria-hidden="true">${I(done ? "check" : "file", 18)}</span>
+        <div class="pl-paper-t"><h3>${esc(name)}${term ? " " + tip(term) : ""}</h3><span class="ts-muted">${long ? (done ? summary[k]() : esc(hint)) : fileLine(k, hint)}</span>${done ? `<span class="ts-sr">${t("Done")}</span>` : ""}${long ? "" : errLine("doc_" + k)}</div>
+        ${long ? `<button type="button" class="un-btn un-btn--default pl-btn" data-act="open" data-k="${k}" aria-expanded="${open}" aria-label="${open ? t("Close") : done ? t("Edit") : t("Add")}: ${esc(name)}">${open ? t("Close") : done ? t("Edit") : t("Add")}</button>` : fileBtn(k, name)}
+        ${open ? `<div class="pl-paper-more"><div class="ts-form-grid">${FIELDS[k]()}</div>${k === "rcmc" ? errLine("epc") : errLine("bank")}
+          <div class="pl-row pl-fileline"><div><b>${t("The certificate or letter itself")}</b><span class="ts-subtlest">${fileLine(k, hint)}</span>${errLine("doc_" + k)}</div>${fileBtn(k, name)}</div>
+          <button type="button" class="un-btn un-btn--primary pl-btn" data-act="saved" data-k="${k}">${t("Done")}</button></div>` : ""}
+        ${long && !done ? howto(k) : ""}</li>`;
     }
-    const foot = step < 3 ? `<div class="un-row" style="justify-content:space-between">${step ? `<button class="un-btn un-btn--subtle" data-act="back">${I("arrow-left")}${t("Back")}</button>` : `<button class="un-btn un-btn--subtle" data-act="sample">${t("Fill with sample details")}</button>`}<button class="un-btn un-btn--primary" data-act="next">${step === 2 ? t("Review and verify") : t("Continue")}${I("arrow-right")}</button></div>` : "";
+    const model = () => { const items = licItems(); return { items, n: items.filter((x) => x.done).length, next: items.find((x) => !x.done) }; };
+    const parts = {
+      progress: ({ items, n, next }) => `<h2 class="un-h-xs">${next ? t("{a} of {b} done", { a: n, b: items.length }) : t("Everything is in place")}</h2><div class="pl-prog" aria-hidden="true">${items.map((x) => `<i class="${x.done ? "is-on" : ""}"></i>`).join("")}</div><p class="ts-muted">${next ? t("Add these in any order. We keep your place.") : t("Run the checks to get listed.")}</p>
+        ${n || S.form.gstin ? "" : `<button type="button" class="un-btn un-btn--link" data-act="sample">${t("Fill with sample details")}</button>`}<button type="button" class="un-btn un-btn--primary pl-btn un-btn--full" data-act="next">${next ? t("Next: {x}", esc(next.name)) : t("Run verification")}</button>`,
+      derived: () => `<h2 class="un-h-xs">${t("From your GSTIN")}</h2>${T.V.gstin(f.gstin || "", null) ? `<dl class="pl-kv"><div><dt>PAN</dt><dd>${esc(f.pan)}</dd></div><div><dt>IEC ${tip("iec")}</dt><dd>${esc(f.iec)}</dd></div><div><dt>${t("Entity type")}</dt><dd>${esc(T.ENTITY[f.pan[3]] || "—")}</dd></div><div><dt>${t("State")}</dt><dd>${esc(D.STATES[f.gstin.slice(0, 2)])}</dd></div></dl>` : `<p class="ts-muted">${t("Your PAN, IEC, entity type and state are all inside it. Type one number and check the rest.")}</p>`}`,
+      bizstate: ({ items }) => (items[0].done ? loz(t("Done"), "success") : ""),
+      prodstate: ({ items }) => (items[1].done ? loz(t("Done"), "success") : ""),
+      proderr: () => errLine("products"),
+      papers: ({ items }) => items.slice(2).map((x) => {
+        const doc = DOCS.find(([k]) => k === x.k);
+        return paper(x, doc ? t(doc[2]) : t("Required for {x}", S.products.filter((p) => licKey(P(p).licence || "") === x.k).map((p) => P(p).name).join(", ")), { rcmc: "rcmc", ad: "ad" }[x.k]);
+      }).join(""),
+      council: () => { const other = [...new Set(S.products.map((p) => P(p).epc))].filter((e) => e !== f.epc); return f.epc && f.epc !== "FIEO" && other.length ? `<p class="pl-tip">${t("Your RCMC is from {a}. Some products you picked usually register with {b}. A FIEO RCMC also works for multi-product exporters.", { a: esc(f.epc), b: esc(other.join(t(" or "))) })}</p>` : ""; },
+      checks: ({ next }) => {
+        if (verifying) return checksHtml; // runChecks is writing here
+        const failed = S.status === "failed";
+        if (next && !failed) return (checksHtml = `<p class="ts-muted">${t("The checks open when every line above is done.")}</p>`);
+        const checks = (failed && lastChecks) || checkList();
+        return (checksHtml = `${failed ? `<div class="un-section-msg un-section-msg--error">${I("error", 24)}<div class="un-section-msg-body"><h4>${t("Some checks did not pass")}</h4><p>${t("Fix the details marked below, then run verification again.")}</p></div></div>` : ""}
+        <ul class="ts-checks" id="checks">${checks.map((c) => `<li data-s="${failed ? (c.ok ? "ok" : "fail") : "wait"}"><span class="ts-check-ic">${failed ? I(c.ok ? "success" : "error", 20) : I("clock", 18)}</span><div><b>${esc(c.t)}</b><small>${esc(failed ? c.d : c.src)}</small></div>${failed && !c.ok ? `<button type="button" class="un-btn un-btn--default un-btn--compact" data-act="fix" data-k="${c.k}">${t("Fix")}</button>` : ""}</li>`).join("")}</ul>
+        <button type="button" class="un-btn un-btn--primary pl-btn" data-act="run" id="run-btn"${next ? " disabled" : ""}>${I("shield")}${failed ? t("Run verification again") : t("Run verification")}</button>`);
+      },
+    };
     return {
-      title: "Verification",
-      html: `<div class="ts-page ts-page--narrow" lang="${lang()}"><div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:4px"><h1>${t("Get listed as a verified exporter")}</h1><span class="ts-muted">${t("We check that your licence numbers are valid and match each other, and that your documents are attached. Then you are listed and can reach importers.")}</span></div>
-        <div class="un-stack ts-lang" style="gap:4px"><span class="ts-subtlest" id="lang-l">${t("Language")}</span><div class="un-segmented" role="radiogroup" aria-labelledby="lang-l">${LANGS.map(([k, n]) => `<button type="button" role="radio" data-act="lang" data-l="${k}" lang="${k}" aria-checked="${lang() === k}">${n}</button>`).join("")}</div></div></div></div>
-      ${B.enabled && !B.user ? `<div class="un-section-msg ts-lang-note">${I("user", 20)}<div class="un-section-msg-body"><p>You're working as a guest, so this is saved in this browser only and verification is a demo. <button type="button" class="un-btn un-btn--link" data-act="signin">Sign in</button> to save it to an account and get verified by the server.</p></div></div>` : ""}
-      ${lang() !== "en" ? `<div class="un-section-msg ts-lang-note">${I("info", 20)}<div class="un-section-msg-body"><p>${t("Translation in review. If anything is unclear, switch to English.")}</p></div></div>` : ""}
-      <div class="un-card">${tracker}</div>
-      <div class="un-card">${body}${foot}</div></div>`,
+      title: "Licences",
+      html: `<div class="pl pl-lic" id="licences" lang="${lang()}">
+      <div class="pl-top"><h1>${t("Licences")}</h1><div class="pl-actions"><div class="un-segmented" role="radiogroup" aria-label="${t("Language")}">${LANGS.map(([k, n]) => `<button type="button" role="radio" data-act="lang" data-l="${k}" lang="${k}" aria-checked="${lang() === k}">${n}</button>`).join("")}</div></div></div>
+      <div class="pl-side pl-side--cards">
+        ${part("progress", "section", "pl-card pl-pad pl-stack")}
+        ${part("derived", "section", "pl-card pl-pad pl-stack")}
+        <section class="pl-card pl-pad pl-stack"><h2 class="un-h-xs">${t("What we check today")}</h2><p class="ts-muted">${t("The format and match of your numbers, and that each file is there. We do not yet look them up with DGFT, GSTN or ICEGATE.")}</p></section>
+      </div>
+      <div class="pl-main pl-main--one">
+        ${B.enabled && !B.user ? `<div class="un-section-msg">${I("user", 20)}<div class="un-section-msg-body"><p>You're working as a guest, so this is saved in this browser only and verification is a demo. <button type="button" class="un-btn un-btn--link" data-act="signin">Sign in</button> to save it to an account and get verified by the server.</p></div></div>` : ""}
+        ${lang() !== "en" ? `<div class="un-section-msg">${I("info", 20)}<div class="un-section-msg-body"><p>${t("Translation in review. If anything is unclear, switch to English.")}</p></div></div>` : ""}
+        <section class="pl-sec" id="item-biz"><div class="pl-row"><h2 class="un-h-xs">${t("Your business")}</h2>${part("bizstate", "span")}</div><div class="pl-box ts-form-grid">
+          <div class="ts-span-2">${field({ id: "gstin", label: `GSTIN ${tip("gstin")}`, req: true, value: f.gstin, ph: "27AAKCS4821M1ZW", help: t("15 characters, from your GST certificate"), attrs: 'data-in="f" maxlength="15" autocomplete="off" spellcheck="false" style="text-transform:uppercase"' })}</div>
+          <div class="ts-span-2">${field({ id: "company", label: t("Registered company name"), req: true, value: f.company, ph: t("As on your GST certificate"), attrs: 'data-in="f" maxlength="200" autocomplete="organization"' })}</div>
+          ${field({ id: "email", label: t("Business email"), req: true, type: "email", value: f.email, ph: "exports@company.in", attrs: 'data-in="f" maxlength="254" autocomplete="email"' })}
+          ${field({ id: "phone", label: t("Mobile number"), req: true, type: "tel", value: f.phone, ph: "+91 98200 41234", attrs: 'data-in="f" maxlength="20" autocomplete="tel"' })}
+          ${select({ id: "dispatch", label: t("Goods dispatched from"), value: f.dispatch || "mumbai", options: D.DISPATCH.map((d) => [d.id, d.name]), help: t("Used to cost the trip to each port."), attrs: 'data-ch="f"' })}
+          ${field({ id: "address", label: t("Registered address"), value: f.address, ph: t("Street, city, PIN code"), attrs: 'data-in="f" maxlength="500" autocomplete="street-address"' })}
+        </div></section>
+        <section class="pl-sec" id="item-prod"><div class="pl-row"><h2 class="un-h-xs">${t("What do you export?")} ${tip("hs")}</h2>${part("prodstate", "span")}</div><div class="ts-pick" role="group" aria-label="${t("What do you export?")}">${D.PRODUCTS.map((p) => `<label><span class="un-check"><input type="checkbox" data-ch="prod" value="${p.id}"${S.products.includes(p.id) ? " checked" : ""}><span class="un-box">${I("check", 12)}</span></span><span><b>${esc(p.name)}</b><br><span class="ts-subtlest">HS ${p.hs}, ${esc(p.epc)}</span></span></label>`).join("")}</div>${part("proderr")}</section>
+        <section class="pl-sec"><h2 class="un-h-xs">${t("Your papers")}</h2>${part("papers", "ul", "pl-papers")}${part("council")}${B.user ? "" : `<span class="ts-subtlest">${t("Files stay on this device in the prototype. Only file names are saved.")}</span>`}</section>
+        <section class="pl-sec" id="item-checks"><h2 class="un-h-xs">${t("Check and get listed")}</h2>${part("checks", "div", "pl-box pl-stack")}</section>
+      </div></div>`,
       mount() {
+        const root = $("#licences"), paintParts = painter(root, parts);
+        const keep = () => { const n = licItems().filter((x) => x.done).length; S.step = Math.min(3, n); if (S.status === "new") S.status = "draft"; save(); };
+        const paint = (skip) => paintParts(model(), skip);
+        live = paint;
+        const inPapers = (el) => (el.tagName === "INPUT" && el.closest("[data-part=papers]") ? "papers" : "");
+        const okText = (id) => ({ gstin: t("Looks right. We filled in the rest."), email: t("Looks right"), phone: t("Looks right"), adcode: t("Looks right"), rcmcNo: t("Looks right"), rcmcValid: t("Valid today") }[id]);
+        const check = (el) => { const err = licErrors()[el.id]; setFieldState(el.id, err, err ? null : okText(el.id)); };
         ins.f = (el) => {
           let v = el.value;
-          if (["pan", "iec", "gstin"].includes(el.id)) { v = v.toUpperCase().replace(/\s/g, ""); if (el.value !== v) el.value = v; }
-          S.form[el.id] = v;
-          if (el.id === "pan" && T.V.pan(v) && !S.form.iec) { S.form.iec = v; const iecEl = $("#iec"); iecEl && (iecEl.value = v); }
-          save();
-          // Once a field shows an error, re-check it as the person types so the error clears as soon as it's fixed.
-          if (el.getAttribute("aria-invalid") === "true") check(el);
+          if (el.id === "gstin") { v = v.toUpperCase().replace(/\s/g, ""); if (el.value !== v) el.value = v; }
+          f[el.id] = v;
+          if (el.id === "gstin") fromGstin();
+          keep();
+          // A GSTIN is confirmed as soon as it is complete. Other fields clear their error as soon as it is fixed.
+          if (el.getAttribute("aria-invalid") === "true" || (el.id === "gstin" && v.length === 15)) check(el);
+          paint(inPapers(el));
         };
-        const okText = (id) => {
-          const f = S.form;
-          return { pan: t("Entity type: {x}", T.ENTITY[(f.pan || "")[3]] || ""), iec: t("Matches your PAN"), gstin: t("Registered in {x}", D.STATES[(f.gstin || "").slice(0, 2)] || ""), email: t("Looks right"), phone: t("Looks right"), adcode: t("Looks right"), rcmcNo: t("Looks right"), rcmcValid: t("Valid today") }[id];
-        };
-        const check = (el) => { const err = stepErrors(step)[el.id]; setFieldState(el.id, err, err ? null : okText(el.id)); };
-        // Check a field when the person leaves it, but only if they typed something; empty required fields are flagged on Continue.
-        ins.blur = (el) => { if (el.value.trim() && el.id in { company: 1, pan: 1, iec: 1, gstin: 1, email: 1, phone: 1, rcmcNo: 1, rcmcValid: 1, adcode: 1 }) check(el); };
-        ins.prod = (el) => { S.products = el.checked ? [...new Set([...S.products, el.value])] : S.products.filter((p) => p !== el.value); save(); render(); };
+        // Check a field when the person leaves it, but only if they typed something; empty ones are flagged on Next or Done.
+        // Not when a button is being pressed: the new text would move the button from under the pointer.
+        ins.blur = (el, e) => { if (el.id !== "address" && el.isConnected && el.value.trim() && !(e.relatedTarget && e.relatedTarget.closest("button, label"))) check(el); };
+        ins.prod = (el) => { S.products = el.checked ? [...new Set([...S.products, el.value])] : S.products.filter((p) => p !== el.value); keep(); paint(); };
         ins.doc = async (el) => {
           const file = el.files && el.files[0]; if (!file) return;
           const key = el.dataset.doc;
-          if (!B.user) { S.docs[key] = { name: file.name, size: file.size }; save(); render(); toast(t("{x} attached", file.name)); return; }
+          if (!B.user) { S.docs[key] = { name: file.name, size: file.size }; keep(); paint(); toast(t("{x} attached", file.name)); return; }
           // Signed in: the file goes to private storage, because the server checks the files themselves.
-          const lab = el.closest(".ts-upload"); lab && lab.setAttribute("aria-busy", "true");
-          const tag = lab && lab.querySelector(".un-btn"); if (tag) tag.innerHTML = SPIN;
-          try { S.docs[key] = await B.uploadDoc(key, file); save(); render(); toast(t("{x} attached", file.name)); }
-          catch (err) { render(); toast(`Couldn't upload ${file.name}: ${err.message || "try again"}`, "error"); }
+          const lab = el.closest("label"); lab.setAttribute("aria-busy", "true"); lab.firstChild.textContent = "…"; el.disabled = true;
+          let err = null;
+          try { S.docs[key] = await B.uploadDoc(key, file); keep(); toast(t("{x} attached", file.name)); } catch (e) { err = e; }
+          if (err) toast(`Couldn't upload ${file.name}: ${err.message || "try again"}`, "error");
+          if (parse().path[0] === "licences" && live) { live("papers"); live(); }
         };
-        acts.next = () => { tried[step] = true; const e = stepErrors(step); if (Object.keys(e).length) { render(); const first = $(".un-input--invalid input, .un-helper--error", view); if (first) { first.scrollIntoView({ block: "center", behavior: "smooth" }); if (first.matches("input")) first.focus({ preventScroll: true }); } return; } S.step = step + 1; if (S.status === "new") S.status = "draft"; save(); render(); };
-        acts.back = () => { S.step = Math.max(0, step - 1); save(); render(); };
-        acts.sample = () => { useSample(); tried = {}; render(); toast(t("Sample exporter details filled in")); };
+        // The first press takes the person to the line; pressing again while it is still incomplete shows what is missing.
+        const goTo = (k, show) => {
+          const item = licItems().find((x) => x.k === k);
+          if (["rcmc", "ad"].includes(k)) licOpen = k;
+          if (show) item.ids.forEach((id) => { tried[id] = true; });
+          paint();
+          const box = $("#item-" + k);
+          if (show && k === "biz") item.ids.forEach((id) => { const err = licErrors()[id]; if (err) setFieldState(id, err); });
+          box.scrollIntoView({ block: "start", behavior: "smooth" });
+          const errs = licErrors(), ids = item.ids.filter((id) => errs[id]);
+          const first = ids.map((id) => $("#" + id) || $("#up-" + id.replace("doc_", ""))).find(Boolean) || $("input, select, button", box);
+          first && first.focus({ preventScroll: true });
+        };
+        let went = null;
+        acts.next = () => {
+          const next = licItems().find((x) => !x.done);
+          if (!next) { $("#item-checks").scrollIntoView({ block: "start", behavior: "smooth" }); runChecks(); return; }
+          goTo(next.k, went === next.k); went = next.k;
+        };
+        acts.open = (el) => { const k = el.dataset.k; licOpen = licOpen === k ? null : k; paint(); };
+        acts.saved = (el) => {
+          const k = el.dataset.k, item = licItems().find((x) => x.k === k);
+          if (!item.done) return goTo(k, true);
+          licOpen = null; paint();
+          const b = $(`[data-act=open][data-k="${k}"]`); b && b.focus();
+        };
+        acts.sample = () => { useSample(); tried = {}; licOpen = null; render(); toast(t("Sample exporter details filled in")); };
         acts.lang = (el) => { S.lang = el.dataset.l; save(); render(); const b = $(`[data-act=lang][data-l="${S.lang}"]`); b && b.focus(); };
-        acts.edit = (el) => { S.step = +el.dataset.step; save(); render(); };
+        acts.fix = (el) => goTo(el.dataset.k, true);
         acts.run = () => runChecks();
+        paint();
+        if (T.V.gstin(f.gstin || "", null)) setFieldState("gstin", null, okText("gstin"));
       },
     };
   }
 
   function checkList() {
     const f = S.form;
-    const docsOk = DOCS.every(([k]) => S.docs[k]) && extraLicences().every((l) => S.docs["lic_" + l.replace(/\W+/g, "_")]);
+    const lacking = licItems().find((x) => ["gst", "iec", "rcmc", "ad"].includes(x.k) || /^lic_/.test(x.k) ? !S.docs[x.k] : false);
     return [
-      { t: t("PAN format and entity type"), src: "Income Tax Department", ok: T.V.pan(f.pan || ""), d: T.V.pan(f.pan || "") ? `${f.pan} · ${T.ENTITY[f.pan[3]]}` : t("PAN is not in a valid format"), step: 0 },
-      { t: t("IEC is active and matches PAN"), src: "DGFT IEC records", ok: T.V.iec(f.iec || "", f.pan), d: T.V.iec(f.iec || "", f.pan) ? t("IEC {x} active", f.iec) : t("IEC does not match PAN"), step: 0 },
-      { t: t("GSTIN check digit, state and PAN link"), src: "GSTN public search", ok: T.V.gstin(f.gstin || "", f.pan), d: T.V.gstin(f.gstin || "", f.pan) ? `${f.gstin} · ${D.STATES[f.gstin.slice(0, 2)]} · check digit ${f.gstin[14]} correct` : t("GSTIN failed validation"), step: 0 },
-      { t: t("RCMC with {x}", f.epc || t("your council")), src: "Export Promotion Council", ok: !!f.epc && T.V.rcmc(f.rcmcNo || "") && new Date(f.rcmcValid) > new Date(), d: t("{a} · valid until {b}", { a: f.rcmcNo || "—", b: f.rcmcValid ? new Date(f.rcmcValid).toLocaleDateString(lang() + "-IN", { month: "short", year: "numeric" }) : "—" }), step: 1 },
-      { t: t("AD code registered with {x}", f.bank || t("your bank")), src: "ICEGATE", ok: !!f.bank && T.V.adcode(f.adcode || ""), d: f.adcode ? t("AD code {x}", f.adcode) : t("Missing AD code"), step: 1 },
-      { t: t("Licence documents received"), src: "Your uploads", ok: docsOk, d: t("{x} documents attached", Object.keys(S.docs).length), step: docsOk ? 1 : 2 },
-      { t: t("Denied-party and sanctions screening"), src: "DGFT denied entity list, UN and OFAC lists", ok: true, d: t("No matches found"), step: 0 },
+      { t: t("PAN format and entity type"), src: "Income Tax Department", ok: T.V.pan(f.pan || ""), d: T.V.pan(f.pan || "") ? `${f.pan} · ${T.ENTITY[f.pan[3]]}` : t("PAN is not in a valid format"), k: "biz" },
+      { t: t("IEC is active and matches PAN"), src: "DGFT IEC records", ok: T.V.iec(f.iec || "", f.pan), d: T.V.iec(f.iec || "", f.pan) ? t("IEC {x} active", f.iec) : t("IEC does not match PAN"), k: "biz" },
+      { t: t("GSTIN check digit, state and PAN link"), src: "GSTN public search", ok: T.V.gstin(f.gstin || "", f.pan), d: T.V.gstin(f.gstin || "", f.pan) ? `${f.gstin} · ${D.STATES[f.gstin.slice(0, 2)]} · check digit ${f.gstin[14]} correct` : t("GSTIN failed validation"), k: "biz" },
+      { t: t("RCMC with {x}", f.epc || t("your council")), src: "Export Promotion Council", ok: !!f.epc && T.V.rcmc(f.rcmcNo || "") && new Date(f.rcmcValid) > new Date(), d: t("{a} · valid until {b}", { a: f.rcmcNo || "—", b: f.rcmcValid ? new Date(f.rcmcValid).toLocaleDateString(lang() + "-IN", { month: "short", year: "numeric" }) : "—" }), k: "rcmc" },
+      { t: t("AD code registered with {x}", f.bank || t("your bank")), src: "ICEGATE", ok: !!f.bank && T.V.adcode(f.adcode || ""), d: f.adcode ? t("AD code {x}", f.adcode) : t("Missing AD code"), k: "ad" },
+      { t: t("Licence documents received"), src: "Your uploads", ok: !lacking && !!S.products.length, d: lacking ? t("Upload your {x}.", lacking.name) : t("{x} documents attached", Object.keys(S.docs).length), k: lacking ? lacking.k : "gst" },
+      { t: t("Denied-party and sanctions screening"), src: "DGFT denied entity list, UN and OFAC lists", ok: true, d: t("No matches found"), k: "biz" },
     ];
-  }
-
-  function verifyBody() {
-    const f = S.form;
-    const failed = S.status === "failed";
-    const checks = checkList();
-    return `<div class="un-stack-lg" style="gap:24px">
-      <div class="ts-cols ts-cols-2">
-        <div class="un-card un-card--sunken"><div class="ts-card-head"><h3 class="un-h-xs">${t("Business")}</h3><button class="un-btn un-btn--link un-btn--compact" data-act="edit" data-step="0">${t("Edit")}</button></div><dl class="ts-kv"><dt>${t("Company")}</dt><dd>${esc(f.company)}</dd><dt>PAN / IEC</dt><dd>${esc(f.pan)} / ${esc(f.iec)}</dd><dt>GSTIN</dt><dd>${esc(f.gstin)}</dd><dt>${t("Contact")}</dt><dd>${esc(f.email)}</dd></dl></div>
-        <div class="un-card un-card--sunken"><div class="ts-card-head"><h3 class="un-h-xs">${t("Licences and products")}</h3><button class="un-btn un-btn--link un-btn--compact" data-act="edit" data-step="1">${t("Edit")}</button></div><dl class="ts-kv"><dt>RCMC</dt><dd>${esc(f.epc)} · ${esc(f.rcmcNo)}</dd><dt>${t("AD bank")}</dt><dd>${esc(f.bank)}</dd><dt>${t("Documents")}</dt><dd>${t("{x} uploaded", Object.keys(S.docs).length)}</dd><dt>${t("Products")}</dt><dd>${S.products.map((p) => esc(P(p).name)).join(", ")}</dd></dl></div>
-      </div>
-      ${failed ? `<div class="un-section-msg un-section-msg--error">${I("error", 24)}<div class="un-section-msg-body"><h4>${t("Some checks did not pass")}</h4><p>${t("Fix the details marked below, then run verification again.")}</p></div></div>` : ""}
-      <ul class="ts-checks" id="checks">${checks.map((c, i) => `<li data-s="${failed ? (c.ok ? "ok" : "fail") : "wait"}" data-i="${i}"><span class="ts-check-ic">${failed ? (c.ok ? I("success", 20) : I("error", 20)) : I("clock", 18)}</span><div><b>${esc(c.t)}</b><small>${failed ? esc(c.d) : esc(c.src)}</small></div>${failed && !c.ok ? `<button class="un-btn un-btn--default un-btn--compact" data-act="edit" data-step="${c.step}">${t("Fix")}</button>` : ""}</li>`).join("")}</ul>
-      <div class="un-row" style="justify-content:space-between"><button class="un-btn un-btn--subtle" data-act="edit" data-step="2">${I("arrow-left")}${t("Back")}</button><button class="un-btn un-btn--primary" data-act="run" id="run-btn">${I("shield")}${failed ? t("Run verification again") : t("Run verification")}</button></div>
-      <span class="ts-subtlest">${t("Prototype: checks run on the details you entered (PAN and GSTIN rules, the GSTIN check digit, IEC and PAN match, RCMC validity and AD code format). A live build would call the DGFT, GSTN and ICEGATE services.")}</span>
-    </div>`;
   }
 
   // Signed in, the server re-runs every check (supabase/migrations) and is the only one that can list you.
@@ -561,6 +562,7 @@
     if (btn) { btn.disabled = true; btn.innerHTML = SPIN + t("Verifying"); }
     let checks = checkList();
     let server = null;
+    verifying = true;
     if (B.user) {
       server = B.verify().then((res) => {
         checks = checks.map((c, n) => {
@@ -577,11 +579,17 @@
     const items = $$("#checks li");
     items.forEach((li) => { li.dataset.s = "wait"; li.querySelector(".ts-check-ic").innerHTML = I("clock", 18); const b = li.querySelector("button"); b && b.remove(); });
     let i = 0, serverRes = null;
+    const take = (res) => { S.status = res.status === "listed" ? "listed" : "failed"; S.exporterId = res.exporterId; S.verifiedAt = res.verifiedAt; save(); };
     const step = () => {
-      if (!$("#checks")) return; // user navigated away
+      if (!items[0].isConnected) { // the person left the page: keep what the server decided
+        verifying = false;
+        if (server) server.then((res) => { take(res); if (parse().path[0] === "licences") render(); else renderChrome(parse().path[0] || ""); }, () => {});
+        return;
+      }
       // Before revealing the first result, wait for the server's answer.
       if (i === 1 && server && !serverRes) {
         server.then((res) => { serverRes = res; step(); }, (err) => {
+          verifying = false;
           if (btn && btn.isConnected) { btn.disabled = false; btn.innerHTML = I("shield") + t("Run verification"); }
           items.forEach((li) => { li.dataset.s = "wait"; li.querySelector(".ts-check-ic").innerHTML = I("clock", 18); });
           toast(`Verification didn't run: ${err.message || "connection problem"}. Your details are saved; try again.`, "error");
@@ -596,15 +604,15 @@
       }
       if (i === items.length) {
         const ok = checks.every((c) => c.ok);
-        if (serverRes) {
-          S.status = serverRes.status === "listed" ? "listed" : "failed"; S.exporterId = serverRes.exporterId; S.verifiedAt = serverRes.verifiedAt;
-        } else if (ok) {
+        verifying = false; lastChecks = checks;
+        if (serverRes) take(serverRes);
+        else if (ok) {
           S.status = "listed"; S.verifiedAt = Date.now();
           let h = 0; for (const ch of S.form.gstin) h = (h * 31 + ch.charCodeAt(0)) % 100000;
           S.exporterId = "TS-EXP-" + String(h).padStart(5, "0");
         } else S.status = "failed";
         save();
-        setTimeout(render, ok ? 500 : 0);
+        setTimeout(() => { if (parse().path[0] === "licences") render(); else renderChrome(parse().path[0] || ""); if (!ok) { const box = $("#item-checks"); box && box.scrollIntoView({ block: "start" }); } }, ok ? 500 : 0);
         if (ok) toast(t("Verified. You are now a listed exporter."));
         return;
       }
@@ -617,8 +625,8 @@
     step();
   }
 
-  function onboardDone() {
-    const f = S.form;
+  function licencesDone() {
+    const f = S.form, back = lastBuyer || D.IMPORTERS.find((i) => S.shortlist.includes(i.id));
     acts.reset = () => openModal({
       title: "Reset the demo?",
       icon: "refresh",
@@ -632,26 +640,93 @@
             const b = ev.currentTarget; b.disabled = true; b.innerHTML = SPIN + "Resetting";
             try { await B.resetAll(); } catch (err) { b.disabled = false; b.innerHTML = I("refresh") + "Reset demo"; toast(`Couldn't clear your account: ${err.message || "try again"}`, "error"); return; }
           }
-          api.close(); S = Object.assign(blank(), { theme: S.theme }); tried = {}; save(); go("#/"); toast("Demo reset");
+          api.close(); S = Object.assign(blank(), { theme: S.theme }); tried = {}; licOpen = lastChecks = lastBuyer = null; save(); go("#/"); toast("Demo reset");
         });
       },
     });
+    const row = (a, b, c) => `<li class="pl-box pl-paper"><span class="un-tile un-tile--green" aria-hidden="true">${I("check", 18)}</span><div class="pl-paper-t"><h3>${a}</h3><span class="ts-muted">${b}</span></div>${c || ""}</li>`;
     return {
-      title: "Verification",
-      html: `<div class="ts-page ts-page--narrow">
-      <div class="un-card"><div class="un-empty" style="padding:32px 16px"><span class="un-tile un-tile--xl un-tile--green">${I("shield", 30)}</span><h1>${esc(f.company)} is a listed exporter</h1><p>Your licences passed every check. Importers now see you as a verified Indian supplier, and importer contacts, messages and payments are open.</p><div class="un-row" style="justify-content:center">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)}</span></div><div class="un-row" style="justify-content:center"><a class="un-btn un-btn--primary" href="#/plan">${I("route")}Plan a shipment</a><a class="un-btn un-btn--default" href="#/importers">Browse importers</a></div></div></div>
-      <div class="un-card"><h3 class="un-h-xs">Verified details</h3><dl class="ts-kv">
-        <dt>IEC</dt><dd>${esc(f.iec)} ${loz("Active", "success")}</dd><dt>GSTIN</dt><dd>${esc(f.gstin)} · ${esc(D.STATES[f.gstin.slice(0, 2)])}</dd><dt>RCMC</dt><dd>${esc(f.epc)} · ${esc(f.rcmcNo)} · valid until ${esc(f.rcmcValid)}</dd><dt>AD bank</dt><dd>${esc(f.bank)} · ${esc(f.adcode)}</dd><dt>Products</dt><dd><div class="ts-tags">${S.products.map((p) => `<span class="un-tag">HS ${P(p).hs} · ${esc(P(p).name)}</span>`).join("")}</div></dd><dt>Dispatch from</dt><dd>${esc((D.DISPATCH.find((d) => d.id === f.dispatch) || D.DISPATCH[1]).name)}</dd>
-      </dl></div>
-      <div class="un-row"><button class="un-btn un-btn--subtle" data-act="reset">${I("refresh")}Reset demo</button></div></div>`,
+      title: "Licences",
+      html: `<div class="pl pl-lic">
+      <div class="pl-top"><h1>Licences</h1></div>
+      <div class="pl-side pl-side--cards">
+        <section class="pl-card pl-pad pl-stack"><h2 class="un-h-xs">${esc(f.company)} is a listed exporter</h2><div class="un-row">${loz("Listed exporter", "success")}<span class="ts-subtlest">${esc(S.exporterId)}</span></div><p class="ts-muted">Your licences passed every check. You can now see buyer names, write to them and request payment.</p>
+          <a class="un-btn un-btn--primary pl-btn un-btn--full" href="${back ? buyerHref(back) : "#/buyers"}">${back ? `Write to ${esc(back.name)}` : "Choose a buyer"}</a><a class="un-btn un-btn--default pl-btn un-btn--full" href="#/plan">Plan a shipment</a></section>
+        <section class="pl-card pl-pad pl-stack"><h2 class="un-h-xs">From your GSTIN</h2><dl class="pl-kv"><div><dt>PAN</dt><dd>${esc(f.pan)}</dd></div><div><dt>IEC</dt><dd>${esc(f.iec)}</dd></div><div><dt>State</dt><dd>${esc(D.STATES[f.gstin.slice(0, 2)] || "—")}</dd></div></dl></section>
+        <button type="button" class="un-btn un-btn--subtle pl-btn" data-act="reset">${I("refresh")}Reset demo</button>
+      </div>
+      <div class="pl-main pl-main--one"><section class="pl-sec"><h2 class="un-h-xs">Checked details</h2><ul class="pl-papers">
+        ${row("GSTIN", `${esc(f.gstin)}, ${esc(f.company)}`)}
+        ${row("RCMC", `${esc(f.epc)}, ${esc(f.rcmcNo)}, valid until ${f.rcmcValid ? new Date(f.rcmcValid).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" }) : "—"}`)}
+        ${row("AD bank", `${esc(f.bank)}, AD code ${esc(f.adcode)}`)}
+        ${row("Papers", Object.values(S.docs).map((d) => esc(d.name)).join(", ") || "None")}
+        ${row("Products", S.products.map((p) => `${esc(P(p).name)} (HS ${P(p).hs})`).join(", "))}
+        ${row("Goods leave from", esc(dispatchFrom(f.dispatch).name))}
+      </ul></section></div></div>`,
+    };
+  }
+
+  // ---------------------------------------------------------------- shared by Plan, Buyers, Deals and Licences
+  const shortName = (g) => g.name.split(" (")[0].replace(" air cargo", "");
+  const dispatchFrom = (id) => D.DISPATCH.find((d) => d.id === id) || D.DISPATCH[1];
+  // Money: large sums read in lakh and crore, or in dollars.
+  const inRupees = () => S.money.cur === "INR";
+  const cash = (usdValue) => {
+    const sign = usdValue < 0 ? "−" : "";
+    if (!inRupees()) { const d = Math.abs(usdValue); return sign + "$" + (d >= 1e6 ? (d / 1e6).toFixed(1) + "M" : d >= 1e5 ? Math.round(d / 1e3) + "k" : d >= 1e3 ? (d / 1e3).toFixed(1) + "k" : Math.round(d)); }
+    const r = Math.abs(usdValue) * T.FX.USD;
+    return sign + "₹" + (r >= 1e7 ? (r / 1e7).toFixed(1) + " crore" : r >= 1e5 ? (r / 1e5).toFixed(1) + " lakh" : Math.round(r).toLocaleString("en-IN"));
+  };
+  const perKg = (v) => (inRupees() ? inrN(v * T.FX.USD, 2) : usd(v, 2)) + " per kg";
+  const tonnes = (kg) => (kg / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 }) + " t";
+  const marginLoz = (m) => (m < 0 ? loz("Loses money", "removed") : m < 8 ? loz(`${pct(m)}, thin`, "moved") : loz(`${pct(m)} margin`, "success"));
+  const seg = (act, label, opts, on) => `<div class="un-segmented" role="radiogroup" aria-label="${label}">${opts.map(([v, l, full]) => `<button type="button" role="radio" aria-checked="${on === v}" data-act="${act}" data-v="${v}"${full ? ` aria-label="${full}"` : ""}>${l}</button>`).join("")}</div>`;
+  const currencySeg = () => seg("cur", "Currency", [["INR", "₹", "Rupees"], ["USD", "$", "US dollars"]], S.money.cur);
+
+  // The cost engine gives total days and road distance; points in between are placed by their share of the sailing.
+  function routeStops(r, cc, from) {
+    const c = C(cc), sea = r.mode === "sea", o = dispatchFrom(from);
+    const out = Math.min(r.days, Math.round(r.inlandKm / (sea ? 450 : 500) + 2 + (sea ? r.gateway.extraDays : 0)));
+    return [
+      { name: o.name, note: "Goods leave the factory", ll: [o.lng, o.lat] },
+      { name: shortName(r.gateway), note: `Day ${out}, cleared and loaded`, ll: [r.gateway.lng, r.gateway.lat] },
+      ...window.TSMap.via(r, cc).map((v) => ({ name: v.name, note: `${v.note}, about day ${Math.round(out + v.share * (r.days - out))}`, ll: v.ll })),
+      { name: sea ? c.port : c.name, note: `Day ${r.days}, arrives by ${r.mode}`, ll: window.TSMap.lane(r, cc).end },
+    ];
+  }
+  const stopList = (stops) => `<ol class="pl-stops">${stops.map((x, i) => `<li><i aria-hidden="true">${i + 1}</i><b>${esc(x.name)}</b><span>${esc(x.note)}</span></li>`).join("")}</ol>`;
+
+  // What the Plan screen last used, so a buyer's numbers, quote and payment request match the plan.
+  const priceEdits = {}; // selling prices typed this visit, by product and country
+  let planned = null; // { p, from, qty, cost }
+  function loadFor(pid, cc) {
+    const mine = planned && planned.p === pid ? planned : { qty: T.A.containerKg, cost: P(pid).cost };
+    return { pid, cc, qty: mine.qty, cost: mine.cost, price: priceEdits[pid + ":" + cc] || T.marketPrice(pid, cc), dispatch: planned ? planned.from : S.form.dispatch || "mumbai" };
+  }
+
+  // Screens are made of [data-part] regions. Painting rewrites only the regions whose content changed, so typing
+  // never replaces the field being typed in and scroll positions stay put. skip: the region being typed in.
+  const part = (k, tag = "div", cls = "", attrs = "") => `<${tag} data-part="${k}"${cls ? ` class="${cls}"` : ""}${attrs ? " " + attrs : ""}></${tag}>`;
+  const keyOf = (el) => (!el || !el.dataset ? "" : el.id ? "#" + CSS.escape(el.id) : el.dataset.act ? (el.tagName === "BUTTON" ? "button" : "") + ["act", "cc", "id", "k", "p", "v", "by"].filter((k) => el.dataset[k] !== undefined).map((k) => `[data-${k}="${el.dataset[k]}"]`).join("") : "");
+  function painter(root, parts) {
+    const shown = {};
+    return (x, skip) => {
+      const key = root.contains(document.activeElement) ? keyOf(document.activeElement) : "";
+      Object.keys(parts).forEach((k) => {
+        const html = parts[k](x);
+        if (k === skip || shown[k] === html) return;
+        shown[k] = html;
+        const el = $(`[data-part="${k}"]`, root);
+        if (k === "say") el.textContent = html; else el.innerHTML = html;
+      });
+      if (skip) delete shown[skip];
+      // Repainting replaces buttons, so keyboard focus goes back to the one that was used.
+      if (key && !root.contains(document.activeElement)) { const b = $(key, root); b && b.focus({ preventScroll: true }); }
     };
   }
 
   // ---------------------------------------------------------------- plan
   // One screen for "where should I sell" and "how should it get there": load, markets, map, route, profit and price.
-  // Typing never replaces the field being typed in: paint() only rewrites the parts whose content changed.
-  const shortName = (g) => g.name.split(" (")[0].replace(" air cargo", "");
-  const priceEdits = {}; // selling prices typed this visit, by product and country
 
   function plan(q) {
     const pid = P(q.get("p")) ? q.get("p") : myProducts()[0];
@@ -667,7 +742,6 @@
       only: q.get("s") === "1",
       route: q.get("r"), all: false,
     };
-    const origin = () => D.DISPATCH.find((d) => d.id === st.from) || D.DISPATCH[1];
     const mkey = (cc) => pid + ":" + cc;
     const priceIn = (cc) => priceEdits[mkey(cc)] || T.marketPrice(pid, cc);
     const load = (cc) => ({ pid, cc, qty: st.qty, price: priceIn(cc), cost: st.cost, dispatch: st.from });
@@ -680,33 +754,10 @@
     if (!T.market(pid, st.cc)) { st.cc = ranked()[0].cc; st.route = null; }
     else if (num("price")) priceEdits[mkey(st.cc)] = num("price");
 
-    // Money: large sums read in lakh and crore, or in dollars.
-    const cash = (usdValue) => {
-      const sign = usdValue < 0 ? "−" : "";
-      if (S.money.cur === "USD") { const d = Math.abs(usdValue); return sign + "$" + (d >= 1e6 ? (d / 1e6).toFixed(1) + "M" : d >= 1e5 ? Math.round(d / 1e3) + "k" : d >= 1e3 ? (d / 1e3).toFixed(1) + "k" : Math.round(d)); }
-      const r = Math.abs(usdValue) * T.FX.USD;
-      return sign + "₹" + (r >= 1e7 ? (r / 1e7).toFixed(1) + " crore" : r >= 1e5 ? (r / 1e5).toFixed(1) + " lakh" : Math.round(r).toLocaleString("en-IN"));
-    };
-    const perKg = (v) => (S.money.cur === "INR" ? inrN(v * T.FX.USD, 2) : usd(v, 2)) + " per kg";
-    const inRupees = () => S.money.cur === "INR";
     const costShown = () => +(inRupees() ? st.cost * T.FX.USD : st.cost).toFixed(2);
     const boxes = () => Math.max(1, Math.ceil(st.qty / T.A.containerKg));
-    const marginLoz = (m) => (m < 0 ? loz("Loses money", "removed") : m < 8 ? loz(`${pct(m)}, thin`, "moved") : loz(`${pct(m)} margin`, "success"));
     const duty = (m) => (m.tariff ? `${pct(m.tariff)} duty` : "no duty");
     const cap = (s) => s[0].toUpperCase() + s.slice(1);
-
-    // The cost engine gives total days and road distance; points in between are placed by their share of the sailing.
-    function stops(r) {
-      const c = C(st.cc), sea = r.mode === "sea";
-      const out = Math.min(r.days, Math.round(r.inlandKm / (sea ? 450 : 500) + 2 + (sea ? r.gateway.extraDays : 0)));
-      const o = origin();
-      return [
-        { name: o.name, note: "Goods leave the factory", ll: [o.lng, o.lat] },
-        { name: shortName(r.gateway), note: `Day ${out}, cleared and loaded`, ll: [r.gateway.lng, r.gateway.lat] },
-        ...window.TSMap.via(r, st.cc).map((v) => ({ name: v.name, note: `${v.note}, about day ${Math.round(out + v.share * (r.days - out))}`, ll: v.ll })),
-        { name: sea ? c.port : c.name, note: `Day ${r.days}, arrives by ${r.mode}`, ll: window.TSMap.lane(r, st.cc).end },
-      ];
-    }
 
     const cur = () => ({ p: pid, cc: st.cc, from: st.from, qty: st.qty, price: priceIn(st.cc), cost: +st.cost.toFixed(4) });
     const params = () => Object.assign(cur(), st.sort !== "score" ? { m: st.sort } : {}, st.only ? { s: "1" } : {}, st.route ? { r: st.route } : {});
@@ -720,19 +771,16 @@
       const r = list.find((x) => x.id === st.route) || list.find((x) => !x.notSuited);
       const at = (price) => T.routes({ ...load(st.cc), price }).find((x) => x.id === r.id).profit;
       const m = rows.find((x) => x.cc === st.cc);
-      return { rows, list, r, m, c: C(st.cc), stops: stops(r), breakEven: 1 - at(1) / (at(2) - at(1)) };
+      return { rows, list, r, m, c: C(st.cc), stops: routeStops(r, st.cc, st.from), breakEven: 1 - at(1) / (at(2) - at(1)) };
     }
-
-    const seg = (act, label, opts, on) => `<div class="un-segmented" role="radiogroup" aria-label="${label}">${opts.map(([v, l, full]) => `<button type="button" role="radio" aria-checked="${on === v}" data-act="${act}" data-v="${v}"${full ? ` aria-label="${full}"` : ""}>${l}</button>`).join("")}</div>`;
 
     function findLink(c, cls) {
       const n = D.IMPORTERS.filter((i) => i.cc === st.cc && i.products.includes(pid)).length;
-      // The directory stays closed until verification, so only listed exporters see how many buyers there are.
-      const text = listed() && n ? `See ${n} importer${n > 1 ? "s" : ""}` : "Find importers";
-      return `<a class="un-btn un-btn--primary pl-btn ${cls}" href="${hashFor("importers", n || !listed() ? { p: pid, cc: st.cc } : { p: pid })}" aria-label="${text} in ${esc(c.name)}">${I("users")}${text}</a>`;
+      const text = n ? `See ${n} buyer${n > 1 ? "s" : ""}` : "Find buyers";
+      return `<a class="un-btn un-btn--primary pl-btn ${cls}" href="${hashFor("buyers", n ? { p: pid, cc: st.cc } : { p: pid })}" aria-label="${text}${n ? ` in ${esc(c.name)}` : ` of ${esc(p.name.toLowerCase())}`}">${I("users")}${text}</a>`;
     }
     const parts = {
-      actions: ({ c }) => `${seg("cur", "Currency", [["INR", "₹", "Rupees"], ["USD", "$", "US dollars"]], S.money.cur)}<button type="button" class="un-btn un-btn--default pl-btn" data-act="savesc" aria-pressed="${!!savedNow()}">${I("bookmark")}<span>${savedNow() ? "Saved" : "Save plan"}</span></button>${findLink(c, "pl-cta-top")}`,
+      actions: ({ c }) => `${currencySeg()}<button type="button" class="un-btn un-btn--default pl-btn" data-act="savesc" aria-pressed="${!!savedNow()}">${I("bookmark")}<span>${savedNow() ? "Saved" : "Save plan"}</span></button>${findLink(c, "pl-cta-top")}`,
       load: () => `${boxes()} container${boxes() > 1 ? "s" : ""} of 20 ft`,
       count: ({ rows }) => {
         const n = rows.filter((r) => S.mshort.includes(mkey(r.cc))).length;
@@ -754,7 +802,7 @@
           return `<li><button type="button" class="pl-item" data-act="market" data-cc="${m.cc}" aria-pressed="${on}"><span class="pl-item-head"><b>${esc(m.country.name)}</b>${marginLoz(b.margin)}</span>${body}</button><button type="button" class="un-btn un-btn--subtle un-btn--icon pl-star" data-act="mstar" data-cc="${m.cc}" aria-pressed="${star}" aria-label="Shortlist ${esc(m.country.name)}">${I(star ? "star-fill" : "star")}</button></li>`;
         }).join("");
       },
-      route: ({ c, stops: s }) => `<h2 class="un-h-xs">Route to ${esc(c.name)}</h2><div class="pl-box"><ol class="pl-stops">${s.map((x, i) => `<li><i aria-hidden="true">${i + 1}</i><b>${esc(x.name)}</b><span>${esc(x.note)}</span></li>`).join("")}</ol></div>`,
+      route: ({ c, stops: s }) => `<h2 class="un-h-xs">Route to ${esc(c.name)}</h2><div class="pl-box">${stopList(s)}</div>`,
       keep: ({ r, c }) => {
         const fees = r.cost - r.goods, loss = r.profit < 0;
         return `<div class="pl-big${loss ? " ts-neg" : ""}"><b>${cash(r.profit)}</b>${marginLoz(r.margin)}</div><span class="ts-muted">on ${st.qty < T.A.containerKg ? "this shipment" : boxes() === 1 ? "this container" : `these ${boxes()} containers`}, ${perKg(r.perKg)}, by ${r.mode} from ${esc(shortName(r.gateway))}. Includes ${cash(r.incentive)} of export incentive.</span>
@@ -785,28 +833,18 @@
       say: ({ c, r }) => `${c.name}, ${shortName(r.gateway)}, ${r.days} days by ${r.mode}. ${r.profit < 0 ? "You lose" : "You keep"} ${cash(Math.abs(r.profit))}.`,
     };
 
-    const keyOf = (el) => el && el.dataset && el.dataset.act ? (el.tagName === "BUTTON" ? "button" : "") + ["act", "cc", "id", "v", "by"].filter((k) => el.dataset[k] !== undefined).map((k) => `[data-${k}="${el.dataset[k]}"]`).join("") : "";
-    let shown = {};
+    let paintParts;
     function paint(skip) {
-      const x = model(), root = $("#plan");
+      const x = model();
       setQuery("plan", params());
-      const key = root.contains(document.activeElement) ? keyOf(document.activeElement) : "";
-      Object.keys(parts).forEach((k) => {
-        const html = parts[k](x);
-        if (k === skip || shown[k] === html) return;
-        shown[k] = html;
-        const el = $(`[data-part="${k}"]`, root);
-        if (k === "say") el.textContent = html; else el.innerHTML = html;
-      });
-      if (skip) delete shown[skip];
+      planned = { p: pid, from: st.from, qty: st.qty, cost: st.cost };
+      paintParts(x, skip);
       window.TSMap.set({
         sel: window.TSMap.lane(x.r, st.cc),
         lanes: x.rows.map((m) => window.TSMap.lane(m.best, m.cc)),
         stops: x.stops,
         names: x.rows.filter((m) => m.cc !== st.cc).map((m) => ({ ll: window.TSMap.lane(m.best, m.cc).end, text: m.country.name, go: () => pick(m.cc) })),
       });
-      // Repainting replaces buttons, so keyboard focus goes back to the one that was used.
-      if (key && !root.contains(document.activeElement)) { const b = $(key, root); b && b.focus({ preventScroll: true }); }
     }
     function pick(cc) {
       st.cc = cc; st.route = null; paint();
@@ -814,7 +852,6 @@
       el && el.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
 
-    const part = (k, tag = "div", cls = "", attrs = "") => `<${tag} data-part="${k}"${cls ? ` class="${cls}"` : ""}${attrs ? " " + attrs : ""}></${tag}>`;
     return {
       title: "Plan a shipment",
       html: `<div class="pl" id="plan">
@@ -837,10 +874,11 @@
         <section class="pl-sec"><h2 class="un-h-xs">Price and cost ${tip("cif")}</h2><div class="pl-box">${part("price", "div", "pl-nums")}${part("advice")}</div></section>
         ${part("ports", "section", "pl-sec pl-all")}
         ${part("about", "section", "pl-sec pl-all")}
-        <p class="ts-subtlest pl-all">Sample figures modelled on UN Comtrade and ITC Trade Map, 2025. Freight rates, sea lanes and the days at points in between are approximate.${listed() ? "" : ` Planning is open to everyone. To contact importers, <a href="#/onboard">${S.status === "new" ? "verify your licences" : "finish your verification"}</a> first.`}</p>
+        <p class="ts-subtlest pl-all">Sample figures modelled on UN Comtrade and ITC Trade Map, 2025. Freight rates, sea lanes and the days at points in between are approximate.${listed() ? "" : ` Planning is open to everyone. To write to buyers, <a href="#/licences">${S.status === "new" ? "verify your licences" : "finish your verification"}</a> first.`}</p>
       </div></div>`,
       mount() {
         window.TSMap.mount($(".pl-slot"));
+        paintParts = painter($("#plan"), parts);
         // A new product has its own markets, price and cost, so start from its defaults and keep the load.
         ins.product = (el) => { setQuery("plan", { p: el.value, from: st.from, qty: st.qty, ...(st.sort !== "score" ? { m: st.sort } : {}) }); render(); const f = $("#pl-p"); f && f.focus(); };
         ins.from = (el) => { st.from = el.value; st.route = null; paint(); };
@@ -887,191 +925,155 @@
     };
   }
 
-  // ---------------------------------------------------------------- importers
-  function impCard(i) {
-    const c = C(i.cc);
-    const star = S.shortlist.includes(i.id);
-    return `<div class="un-card ts-imp-card" data-act="openimp" data-id="${i.id}">
-      <div class="ts-imp-head"><span class="un-avatar un-avatar--l un-avatar--square">${initials(i.name)}</span><div class="un-stack" style="gap:2px;flex:1;min-width:0"><h3><a class="ts-rowlink" href="#/importer/${i.id}">${esc(i.name)}</a></h3><span class="ts-subtlest">${c.flag} ${esc(i.city)}, ${esc(c.name)}</span></div><button class="un-btn un-btn--subtle un-btn--icon un-btn--compact" data-act="star" data-id="${i.id}" aria-pressed="${star}" aria-label="${star ? "Remove from" : "Add to"} shortlist">${I(star ? "star-fill" : "star")}</button></div>
-      <div class="un-row">${i.verified ? loz("Verified buyer", "success") : loz("Unverified")}<span class="un-tag un-tag--plain">${esc(i.type)}</span></div>
-      <div class="ts-tags">${i.products.map((p) => `<span class="un-tag${S.products.includes(p) ? "" : " un-tag--plain"}">${esc(P(p).name)}</span>`).join("")}</div>
-      <div class="ts-imp-stats"><div><b>${usdM(i.importM)}</b><span>imports/yr</span></div><div><b>${i.shipments}</b><span>shipments/yr</span></div><div><b>${i.score}</b><span>trade score</span></div></div>
-    </div>`;
-  }
-  function wireImpCards() {
-    acts.openimp = (el, e) => { if (e.target.closest("[data-act=star]")) return; go("#/importer/" + el.dataset.id); };
-    acts.star = (el, e) => { e.stopPropagation(); toggleStar(el.dataset.id); const on = S.shortlist.includes(el.dataset.id); el.setAttribute("aria-pressed", on); el.innerHTML = I(on ? "star-fill" : "star"); };
-  }
-  function toggleStar(id) {
-    S.shortlist = S.shortlist.includes(id) ? S.shortlist.filter((x) => x !== id) : [...S.shortlist, id];
+  // ---------------------------------------------------------------- buyers
+  // Anyone may see what kind of buyer it is, the city and the volume. The name, contact and terms need verification.
+  // An importer's id is made from its name, so links use a number instead.
+  // The sample data ships with the page; a real directory must keep names on the server until the exporter is listed.
+  const buyerRef = (i) => "b" + (D.IMPORTERS.indexOf(i) + 1);
+  const byRef = (x) => D.IMPORTERS.find((i) => i.id === x || buyerRef(i) === x);
+  const buyerName = (i) => (listed() ? i.name : `${i.type} in ${i.city}`);
+  const buyerHref = (i, more) => hashFor("buyers", { ...more, b: buyerRef(i) });
+  const payName = (k) => T.PAY[k].name.split(" (")[0];
+  let lastBuyer = null; // the buyer looked at before verification, to come back to
+  function toggleStar(i) {
+    const on = !S.shortlist.includes(i.id);
+    S.shortlist = on ? [...S.shortlist, i.id] : S.shortlist.filter((x) => x !== i.id);
     save();
-    toast(S.shortlist.includes(id) ? "Added to shortlist" : "Removed from shortlist", S.shortlist.includes(id) ? "star-fill" : "star");
+    toast(on ? "Added to your shortlist" : "Removed from your shortlist", on ? "star-fill" : "star");
   }
+  const starBtn = (i, cls) => { const on = S.shortlist.includes(i.id); return `<button type="button" class="un-btn un-btn--subtle un-btn--icon ${cls}" data-act="star" data-id="${buyerRef(i)}" aria-pressed="${on}" aria-label="Shortlist ${esc(buyerName(i))}">${I(on ? "star-fill" : "star")}</button>`; };
 
-  function importers(q) {
-    const F = { view: q.get("view") || S.impView || "grid", q: q.get("q") || "", p: q.get("p") || "", cc: q.get("cc") || "", v: q.get("v") === "1", s: q.get("s") === "1", sort: q.get("sort") || "score" };
-    const params = () => { const o = { view: F.view }; if (F.q) o.q = F.q; if (F.p) o.p = F.p; if (F.cc) o.cc = F.cc; if (F.v) o.v = "1"; if (F.s) o.s = "1"; if (F.sort !== "score") o.sort = F.sort; return o; };
-    const filtered = () => {
-      const t = F.q.trim().toLowerCase();
-      return D.IMPORTERS.filter((i) => (!F.p || i.products.includes(F.p)) && (!F.cc || i.cc === F.cc) && (!F.v || i.verified) && (!F.s || S.shortlist.includes(i.id)) &&
-        (!t || [i.name, i.city, C(i.cc).name, i.type, ...i.products.map((p) => P(p).name + " " + P(p).hs)].join(" ").toLowerCase().includes(t)))
-        .sort(F.sort === "imports" ? (a, b) => b.importM - a.importM : F.sort === "name" ? (a, b) => a.name.localeCompare(b.name) : (a, b) => b.score - a.score);
+  function buyers(q) {
+    const st = { p: P(q.get("p")) ? q.get("p") : "", cc: C(q.get("cc")) ? q.get("cc") : "", q: q.get("q") || "", v: q.get("v") === "1", s: q.get("s") === "1", sort: q.get("m") === "size" ? "size" : "best", b: byRef(q.get("b")), deal: null };
+    const fits = (i) => i.products.some((p) => S.products.includes(p));
+    const found = () => {
+      const t = st.q.trim().toLowerCase();
+      const text = (i) => [listed() ? i.name : "", i.city, C(i.cc).name, i.type, ...i.products.map((p) => P(p).name + " " + P(p).hs)].join(" ").toLowerCase();
+      const best = (a, b) => (st.p ? 0 : fits(b) - fits(a)) || b.score - a.score;
+      return D.IMPORTERS.filter((i) => (!st.p || i.products.includes(st.p)) && (!st.cc || i.cc === st.cc) && (!st.v || i.verified) && (!st.s || S.shortlist.includes(i.id)) && (!t || text(i).includes(t)))
+        .sort(st.sort === "size" ? (a, b) => b.importM - a.importM : best);
+    };
+    const params = () => ({ ...(st.p ? { p: st.p } : {}), ...(st.cc ? { cc: st.cc } : {}), ...(st.q ? { q: st.q } : {}), ...(st.v ? { v: "1" } : {}), ...(st.s ? { s: "1" } : {}), ...(st.sort === "size" ? { m: "size" } : {}), ...(st.b ? { b: buyerRef(st.b) } : {}) });
+    const filtered = () => st.p || st.cc || st.q || st.v || st.s;
+
+    function model() {
+      const list = found();
+      if (!list.includes(st.b)) { st.b = list[0] || null; st.deal = null; }
+      const b = st.b;
+      if (!b) return { list, b };
+      const pid = [st.deal, st.p, ...S.products, b.products[0]].find((p) => b.products.includes(p));
+      const load = loadFor(pid, b.cc), r = T.bestRoute(load);
+      return { list, b, pid, load, r, c: C(b.cc), open: S.threads[b.id] || S.payments.some((p) => p.impId === b.id) };
+    }
+    const row = (dt, dd) => `<div><dt>${dt}</dt><dd>${dd}</dd></div>`;
+    const planHref = ({ load: l }) => hashFor("plan", { p: l.pid, cc: l.cc, from: l.dispatch, qty: l.qty, price: l.price, cost: +l.cost.toFixed(4) });
+    const parts = {
+      actions: ({ b }) => currencySeg() + (!listed() ? `<a class="un-btn un-btn--primary pl-btn pl-cta-top" href="#/licences">${I("shield")}Get verified</a>` : b ? `<button type="button" class="un-btn un-btn--primary pl-btn pl-cta-top" data-act="write" data-k="rfq">${I("send")}Write a quote</button>` : ""),
+      chips: () => [["v", "Verified only"], ["s", `Shortlist (${S.shortlist.length})`]].map(([k, l]) => `<button type="button" class="un-chip" data-act="chip" data-k="${k}" aria-pressed="${st[k]}">${I(k === "s" ? (st.s ? "star-fill" : "star") : "check", 14)}${l}</button>`).join("") + tip("verified"),
+      count: ({ list }) => `<h2 class="un-h-xs">${list.length} buyer${list.length === 1 ? "" : "s"}</h2>${tip("tradescore")}`,
+      list: ({ list, b }) => list.map((i) => `<li><button type="button" class="pl-item" data-act="buyer" data-id="${buyerRef(i)}" aria-pressed="${i === b}"><span class="pl-item-head"><b>${esc(buyerName(i))}</b></span><span class="pl-sum">${listed() ? esc(i.city) + ", " : ""}${esc(C(i.cc).name)}</span><span class="pl-sum">${usdM(i.importM)} a year, ${i.shipments} shipments</span>${i.verified ? loz("Verified buyer", "success") : loz("Not verified")}</button>${starBtn(i, "pl-star")}</li>`).join("") +
+        (list.length ? (filtered() && list.length < 4 ? `<li class="pl-none"><button type="button" class="un-btn un-btn--link" data-act="clear">See all ${D.IMPORTERS.length} buyers</button></li>` : "") : `<li class="pl-none"><b>No buyers match</b><span class="ts-subtlest">Try another product or country${st.v ? `, or turn off "Verified only"` : ""}.</span><button type="button" class="un-btn un-btn--default" data-act="clear">Show all buyers</button></li>`),
+      who: ({ b, c }) => (!b ? "" : `<div class="pl-who"><span class="un-avatar un-avatar--l un-avatar--square" aria-hidden="true">${listed() ? initials(b.name) : I("lock", 20)}</span><div><h2>${esc(buyerName(b))}</h2><span class="ts-muted">${esc(b.city)}, ${esc(c.name)}</span></div>${b.verified ? loz("Verified buyer", "success") : loz("Not verified")}</div>
+        <dl class="pl-kv">${row("Buys", b.products.map((p) => esc(P(p).name)).join(", "))}${row("Imports a year", `${usdM(b.importM)} in ${b.shipments} shipments`)}${listed()
+          ? row(`Trade score ${tip("tradescore")}`, `${b.score} of 100`) + row("Buying since", `${b.since}, from ${b.indianSuppliers} Indian suppliers now`) + row("Usual order", esc(b.moq)) + row("Usually pays by", `${payName(b.pay)}`) + row("Contact", `${esc(b.contact.name)}, ${esc(b.contact.role)}`) + row("Email", esc(b.contact.email)) + row("Phone", esc(b.contact.phone))
+          : row("Name, contact and terms", "Open once you are verified")}</dl>${listed() && !b.verified ? `<p class="pl-tip is-warn">We could not confirm this buyer's trade licence. For a first order, a Letter of Credit or escrow protects you better.</p>` : ""}`),
+      deal: (x) => { if (!x.b) return ""; const { r, load, b, pid } = x; return `<div class="pl-big${r.profit < 0 ? " ts-neg" : ""}"><b>${cash(r.profit)}</b>${marginLoz(r.margin)}</div><dl class="pl-kv">${b.products.length > 1 ? row("Product", esc(P(pid).name)) : ""}${row("Your price", `${usd(load.price, 2)} per kg`)}${row("Load", tonnes(load.qty))}${row("Best route", `${esc(shortName(r.gateway))}, ${r.days} days`)}</dl>${T.market(pid, b.cc) ? `<a class="un-link" href="${planHref(x)}">Change the plan</a>` : `<span class="ts-subtlest">We have no market figures for this product here yet, so the price is its usual export price.</span>`}`; },
+      routehead: ({ c }) => (c ? `Route to ${esc(c.name)}` : ""),
+      ships: ({ b }) => {
+        if (!b) return "";
+        const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], now = new Date().getMonth(), max = Math.max(...b.hist), name = (k) => months[(now + 1 + k) % 12];
+        return `<div class="ts-hist" role="img" aria-label="Monthly shipments over the last 12 months: ${b.hist.map((v, k) => `${name(k)} ${v}`).join(", ")}">${b.hist.map((v, k) => `<div><b>${v}</b><i style="height:${Math.round((v / max) * 72)}px"></i><span>${name(k)[0]}</span></div>`).join("")}</div><p class="ts-subtlest">${b.hist.reduce((s, v) => s + v, 0)} in the last 12 months, sample data</p>`;
+      },
+      products: ({ b, pid }) => (!b || b.products.length < 2 ? "" : `<h2 class="un-h-xs">What they buy, and what you would keep</h2><table class="un-table pl-ports"><thead><tr><th>Product</th><th class="un-num">They pay per kg</th><th class="un-num pl-wide">Days</th><th class="un-num">You keep</th></tr></thead><tbody>${b.products.map((p) => { const l = loadFor(p, b.cc), r = T.bestRoute(l); return `<tr data-act="product" data-p="${p}"${p === pid ? ' class="ts-row-sel"' : ""}><td><button type="button" class="ts-rowlink" data-act="product" data-p="${p}" aria-pressed="${p === pid}"><b>${esc(P(p).name)}</b>${S.products.includes(p) ? ` <span class="ts-subtlest">You export this</span>` : ""}</button></td><td class="un-num">${usd(l.price, 2)}</td><td class="un-num pl-wide">${r.days}</td><td class="un-num"><b class="${r.profit < 0 ? "ts-neg" : ""}">${cash(r.profit)}</b></td></tr>`; }).join("")}</tbody></table>`),
+      write: ({ b, open }) => {
+        if (!b) return "";
+        if (!listed()) return `<h2 class="un-h-xs">The name and contact are locked</h2><p class="ts-muted">Buyers here only hear from checked exporters. Star this buyer, add your licences, then write to them.</p><div class="pl-btns"><a class="un-btn un-btn--primary pl-btn" href="#/licences">${I("shield")}Get verified to write</a></div>`;
+        return `<h2 class="un-h-xs">Write to ${esc(b.contact.name)}</h2><p class="ts-muted">They usually reply in ${b.reply} day${b.reply > 1 ? "s" : ""}. Each message starts filled in from your plan, and you can change anything.</p><div class="pl-btns"><button type="button" class="un-btn un-btn--primary pl-btn" data-act="write" data-k="rfq">Write a quote</button><button type="button" class="un-btn un-btn--default pl-btn" data-act="write" data-k="intro">Introduce yourself</button><button type="button" class="un-btn un-btn--default pl-btn" data-act="write" data-k="sample">Offer samples</button>${open ? `<a class="un-btn un-btn--subtle pl-btn" href="${hashFor("deals", { d: buyerRef(b) })}">${I("message")}Open your deal</a>` : `<button type="button" class="un-btn un-btn--subtle pl-btn" data-act="pay">${I("wallet")}Set up payment</button>`}</div>`;
+      },
+      say: ({ list, b }) => `${list.length} buyer${list.length === 1 ? "" : "s"}.${b ? ` Showing ${buyerName(b)}.` : ""}`,
     };
     const countries = [...new Set(D.IMPORTERS.map((i) => i.cc))].sort((a, b) => C(a).name.localeCompare(C(b).name));
-
-    function listHTML(items) {
-      return `<div class="un-card"><div class="ts-table-wrap"><table class="un-table ts-stack"><thead><tr><th>Importer</th><th>Country</th><th>Buys</th><th class="un-num">Imports / yr</th><th class="un-num">Shipments</th><th>Trade score ${tip("tradescore")}</th><th>Status ${tip("verified")}</th><th><span class="ts-sr">Shortlist</span></th></tr></thead><tbody>
-      ${items.map((i) => `<tr data-act="openimp" data-id="${i.id}"><td class="ts-lead"><div class="un-avatar-item"><span class="un-avatar un-avatar--s un-avatar--square">${initials(i.name)}</span><div class="un-stack" style="gap:0"><a class="ts-rowlink" href="#/importer/${i.id}"><b>${esc(i.name)}</b></a><span class="ts-subtlest">${esc(i.type)} · since ${i.since}</span></div></div></td><td class="ts-nowrap"><span class="ts-flag">${C(i.cc).flag}</span> ${esc(i.city)}</td><td><div class="ts-tags">${i.products.map((p) => `<span class="un-tag${S.products.includes(p) ? "" : " un-tag--plain"}">${esc(P(p).name)}</span>`).join("")}</div></td><td class="un-num">${usdM(i.importM)}</td><td class="un-num">${i.shipments}</td><td>${meter(i.score)}</td><td>${i.verified ? loz("Verified", "success") : loz("Unverified")}</td><td><button class="un-btn un-btn--subtle un-btn--icon un-btn--compact" data-act="star" data-id="${i.id}" aria-pressed="${S.shortlist.includes(i.id)}" aria-label="Shortlist ${esc(i.name)}">${I(S.shortlist.includes(i.id) ? "star-fill" : "star")}</button></td></tr>`).join("")}
-      </tbody></table></div></div>`;
-    }
-    function mapHTML(items) {
-      return `<div class="ts-mapwrap"><div class="ts-maplist" id="maplist">${items.map((i) => `<button data-act="focus" data-id="${i.id}"><span class="un-avatar un-avatar--s un-avatar--square">${initials(i.name)}</span><span class="un-stack" style="gap:0;min-width:0"><b>${esc(i.name)}</b><span class="ts-subtlest">${C(i.cc).flag} ${esc(i.city)} · ${usdM(i.importM)}/yr · score ${i.score}</span></span></button>`).join("")}</div><div class="ts-map" id="imp-map"></div></div>`;
-    }
-    function results() {
-      const items = filtered();
-      const head = `<div class="un-row" style="justify-content:space-between"><span class="ts-muted"><b>${items.length}</b> importer${items.length === 1 ? "" : "s"}${F.p ? " buying " + esc(P(F.p).name.toLowerCase()) : ""}${F.cc ? " in " + esc(C(F.cc).name) : ""}</span><span class="un-row" style="gap:12px"><span class="ts-subtlest ts-inl">Sample directory · ${tip("verified")} Verified buyer · ${tip("tradescore")} Trade score</span>${F.q || F.p || F.cc || F.v || F.s ? `<button class="un-btn un-btn--link un-btn--compact" data-act="clear">Clear filters</button>` : ""}</span></div>`;
-      if (!items.length) return head + `<div class="un-card un-card--flat"><div class="un-empty"><span class="un-tile un-tile--xl un-tile--subtle">${I("search", 28)}</span><h3>No importers match</h3><p>Try another product or country, or turn off "Verified only".</p><button class="un-btn un-btn--default" data-act="clear">Clear filters</button></div></div>`;
-      if (F.view === "list") return head + listHTML(items);
-      if (F.view === "map") return head + mapHTML(items);
-      return head + `<div class="ts-imp-grid">${items.map(impCard).join("")}</div>`;
-    }
-    let map = null;
-    function draw() {
-      dropMaps(); map = null;
-      setQuery("importers", params());
-      $("#imp-results").innerHTML = results();
-      $$("[data-act=view]").forEach((b) => b.setAttribute("aria-checked", b.dataset.k === F.view));
-      const n = [F.p, F.cc, F.v, F.s, F.sort !== "score"].filter(Boolean).length, fc = $("#f-count");
-      fc.style.display = n ? "" : "none"; fc.textContent = n;
-      const total = filtered().length;
-      $("#f-done").textContent = `Show ${total} importer${total === 1 ? "" : "s"}`;
-      if (F.view === "map" && $("#imp-map")) {
-        const items = filtered();
-        map = makeMap($("#imp-map"), items);
-      }
-    }
     return {
-      title: "Importers",
-      html: `<div class="ts-page">
-      <div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:4px"><h1>Importers</h1><span class="ts-muted">Buyers around the world who import products like yours. Open a profile to see their buying history, contact them or set up payment.</span></div>
-        <div class="un-segmented" role="radiogroup" aria-label="View">${[["list", "list", "List"], ["grid", "apps", "Grid"], ["map", "map", "Map"]].map(([k, ic, l]) => `<button role="radio" aria-checked="${F.view === k}" data-act="view" data-k="${k}">${I(ic, 14)}${l}</button>`).join("")}</div></div>
-        <div class="un-pageheader-bar ts-filterbar">
-          <div class="ts-fsearch"><div class="un-input">${I("search")}<input id="i-q" value="${esc(F.q)}" placeholder="Search by name, city or product" data-in="iq" aria-label="Search importers"></div></div>
-          <button type="button" class="un-btn un-btn--default ts-filter-btn" data-act="sheet" aria-expanded="false" aria-controls="i-filters">${I("filter")}Filters<span class="un-badge un-badge--primary" id="f-count" style="display:none"></span></button>
-          <div class="ts-filters" id="i-filters" role="group" aria-label="Filters">
-          <div class="ts-sheet-head"><h2 class="un-h-s" id="f-title">Filters</h2><button type="button" class="un-btn un-btn--subtle un-btn--icon" data-act="sheetclose" aria-label="Close filters">${I("close")}</button></div>
-          <div class="ts-fsel">${select({ id: "i-p", options: [["", "All products"], ...productOptions()], value: F.p, attrs: 'data-ch="if" aria-label="Product"' })}</div>
-          <div class="ts-fsel">${select({ id: "i-cc", options: [["", "All countries"], ...countries.map((cc) => [cc, C(cc).flag + " " + C(cc).name])], value: F.cc, attrs: 'data-ch="if" aria-label="Country"' })}</div>
-          <div class="ts-fsel ts-fsel--narrow">${select({ id: "i-sort", options: [["score", "Sort: trade score"], ["imports", "Sort: imports"], ["name", "Sort: name"]], value: F.sort, attrs: 'data-ch="if" aria-label="Sort"' })}</div>
-          <label class="un-row" style="gap:8px;cursor:pointer"><span class="un-toggle"><input type="checkbox" id="i-v" data-ch="if"${F.v ? " checked" : ""}><span class="un-toggle-track"><span class="un-toggle-thumb"></span></span></span>Verified only</label>
-          <label class="un-row" style="gap:8px;cursor:pointer"><span class="un-toggle"><input type="checkbox" id="i-s" data-ch="if"${F.s ? " checked" : ""}><span class="un-toggle-track"><span class="un-toggle-thumb"></span></span></span>Shortlist (${S.shortlist.length})</label>
-          <button type="button" class="un-btn un-btn--primary un-btn--full ts-sheet-done" data-act="sheetclose" id="f-done">Show results</button>
-          </div>
-        </div></div>
-      <div class="ts-sheet-backdrop" id="f-backdrop" data-act="sheetclose"></div>
-      <div class="un-stack-lg" id="imp-results"></div></div>`,
+      title: "Buyers",
+      html: `<div class="pl" id="buyers">
+      <div class="pl-top"><h1>Buyers</h1>${part("actions", "div", "pl-actions")}</div>
+      <p class="ts-sr" role="status" data-part="say"></p>
+      <div class="pl-side">
+        <section class="pl-card pl-load" aria-label="Filter buyers">
+          <div class="pl-span">${select({ id: "b-p", label: "Product", options: [["", "Every product"], ...productOptions()], value: st.p, attrs: 'data-ch="pick"' })}</div>
+          ${select({ id: "b-cc", label: "Country", options: [["", "Every country"], ...countries.map((cc) => [cc, C(cc).name])], value: st.cc, attrs: 'data-ch="pick"' })}
+          <div class="un-field"><label class="un-label" for="b-q">Search</label><div class="un-input"><input id="b-q" type="search" data-in="find" value="${esc(st.q)}" placeholder="${listed() ? "Name or city" : "City or type"}"></div></div>
+          ${part("chips", "div", "pl-span pl-chips")}
+        </section>
+        <div class="pl-head">${part("count", "div", "pl-count")}${seg("sort", "Sort buyers", [["best", "Best match"], ["size", "Largest"]], st.sort)}</div>
+        <div class="pl-scroll">${part("list", "ul", "pl-list")}</div>
+      </div>
+      <div class="pl-main">
+        <section class="pl-sec">${part("who", "div", "pl-box")}</section>
+        <section class="pl-sec"><div class="pl-box"><h2 class="un-h-xs">Your deal with them</h2>${part("deal", "div", "pl-stack")}</div></section>
+        <section class="pl-sec"><h2 class="un-h-xs" data-part="routehead"></h2><div class="pl-slot"></div></section>
+        <section class="pl-sec"><h2 class="un-h-xs">Shipments a month</h2>${part("ships", "div", "pl-box")}</section>
+        ${part("products", "section", "pl-sec pl-all")}
+        <section class="pl-sec pl-all">${part("write", "div", "pl-box")}</section>
+        <p class="ts-subtlest pl-all">Sample directory. Buyers, volumes and prices are made up, and sea lanes are approximate.</p>
+      </div></div>`,
       mount() {
-        wireImpCards();
-        const star = acts.star;
-        acts.star = (el, e) => { star(el, e); if (F.s) draw(); };
-        const sheet = (open) => {
-          const fl = $("#i-filters");
-          fl.classList.toggle("is-open", open); $("#f-backdrop").classList.toggle("is-open", open);
-          // While open on a phone the sheet is a modal dialog: everything outside it is inert, so Tab stays inside.
-          fl.setAttribute("role", open ? "dialog" : "group");
-          if (open) { fl.setAttribute("aria-modal", "true"); fl.setAttribute("aria-labelledby", "f-title"); fl.toggleAttribute("aria-label", false); }
-          else { fl.toggleAttribute("aria-modal", false); fl.toggleAttribute("aria-labelledby", false); fl.setAttribute("aria-label", "Filters"); }
-          releaseSheet();
-          if (open) for (let n = fl; n && n !== document.body; n = n.parentElement) [...n.parentElement.children].forEach((x) => { if (x !== n && x.id !== "f-backdrop" && !x.inert && x.tagName !== "SCRIPT") { x.inert = true; sheetInert.push(x); } });
-          const b = $(".ts-filter-btn"); b.setAttribute("aria-expanded", open);
-          if (open) { const f = $("#i-p"); f && f.focus(); } else if (getComputedStyle(b).display !== "none") b.focus();
+        window.TSMap.mount($(".pl-slot"));
+        const paintParts = painter($("#buyers"), parts);
+        const paint = () => {
+          const x = model(), { list, b, r, load } = x;
+          setQuery("buyers", params());
+          $(".pl-main").hidden = !b;
+          paintParts(x);
+          if (!b) return;
+          lastBuyer = b;
+          const cities = new Set([b.city]);
+          window.TSMap.set({
+            sel: window.TSMap.lane(r, b.cc), lanes: [], stops: routeStops(r, b.cc, load.dispatch),
+            names: list.filter((i) => !cities.has(i.city) && cities.add(i.city)).map((i) => ({ ll: [i.lng, i.lat], text: i.city, go: () => pick(i) })),
+          });
         };
-        acts.sheet = () => sheet(true);
-        acts.sheetclose = () => sheet(false);
-        acts.view = (el) => { F.view = el.dataset.k; S.impView = F.view; save(); draw(); };
-        acts.clear = () => { Object.assign(F, { q: "", p: "", cc: "", v: false, s: false }); $("#i-q").value = ""; $("#i-p").value = ""; $("#i-cc").value = ""; $("#i-v").checked = false; $("#i-s").checked = false; draw(); };
-        acts.focus = (el) => {
-          const i = IMP(el.dataset.id);
-          $$("#maplist button").forEach((b) => b.removeAttribute("aria-current"));
-          el.setAttribute("aria-current", "true");
-          if (map && i._mk) { map.setView([i.lat, i.lng], 5, { animate: true }); i._mk.openPopup(); }
-        };
-        let tm;
-        ins.iq = (el) => { clearTimeout(tm); tm = setTimeout(() => { F.q = el.value; draw(); }, 160); };
-        ins.if = () => { F.p = $("#i-p").value; F.cc = $("#i-cc").value; F.sort = $("#i-sort").value; F.v = $("#i-v").checked; F.s = $("#i-s").checked; draw(); };
-        draw();
+        const show = () => { const on = $(".pl-item[aria-pressed=true]"); on && on.scrollIntoView({ block: "nearest", inline: "nearest" }); };
+        const pick = (i) => { st.b = i; st.deal = null; paint(); $(".pl-main").scrollTo(0, 0); show(); };
+        live = paint;
+        ins.pick = () => { st.p = $("#b-p").value; st.cc = $("#b-cc").value; st.deal = null; paint(); show(); };
+        ins.find = (el) => { st.q = el.value; paint(); };
+        acts.chip = (el) => { st[el.dataset.k] = !st[el.dataset.k]; paint(); };
+        acts.sort = (el) => { st.sort = el.dataset.v; $$("[data-act=sort]").forEach((b) => b.setAttribute("aria-checked", b === el)); paint(); $(".pl-scroll").scrollTo(0, 0); };
+        acts.clear = () => { Object.assign(st, { p: "", cc: "", q: "", v: false, s: false }); ["b-p", "b-cc", "b-q"].forEach((id) => { $("#" + id).value = ""; }); paint(); $("#b-p").focus(); };
+        acts.buyer = (el) => pick(byRef(el.dataset.id));
+        acts.star = (el) => { toggleStar(byRef(el.dataset.id)); paint(); };
+        acts.product = (el) => { st.deal = el.dataset.p; paint(); };
+        acts.cur = (el) => { S.money = { ...S.money, cur: el.dataset.v }; save(); paint(); };
+        acts.mapzoom = (el) => window.TSMap.zoom(+el.dataset.z);
+        acts.write = (el) => openContact(st.b, model().pid, el.dataset.k);
+        acts.pay = () => openPayment({ impId: st.b.id, pid: model().pid });
+        paint(); show();
       },
     };
   }
 
-  // ---------------------------------------------------------------- importer detail
-  function importerDetail(id) {
-    const i = IMP(id);
-    if (!i) return { html: `<div class="ts-page"><div class="un-empty"><h1 class="un-h-m">Importer not found</h1><a class="un-btn un-btn--primary" href="#/importers">Back to importers</a></div></div>` };
-    const c = C(i.cc);
-    const fits = i.products.map((pid) => {
-      const price = T.marketPrice(pid, i.cc);
-      const best = T.bestRoute({ pid, cc: i.cc, qty: 18000, price, cost: P(pid).cost, dispatch: S.form.dispatch || "mumbai" });
-      return { pid, price, best, m: T.market(pid, i.cc), mine: S.products.includes(pid) };
-    }).sort((a, b) => b.mine - a.mine);
-    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const now = new Date().getMonth();
-    const maxH = Math.max(...i.hist);
-    const thread = S.threads[i.id];
-    const pays = S.payments.filter((p) => p.impId === i.id);
-    const star = S.shortlist.includes(i.id);
-    const payName = { LC: "Letter of Credit", Advance: "Advance by wire", Escrow: "Escrow" }[i.pay];
-    return {
-      title: i.name,
-      html: `<div class="ts-page">
-      <div class="un-pageheader"><nav aria-label="Breadcrumb"><ol class="un-breadcrumbs"><li><a href="#/importers">Importers</a></li><li class="un-sep">/</li><li><a href="${hashFor("importers", { cc: i.cc })}">${esc(c.name)}</a></li></ol></nav>
-        <div class="un-pageheader-main"><div class="ts-imp-head"><span class="un-avatar un-avatar--xl un-avatar--square">${initials(i.name)}</span><div class="un-stack" style="gap:6px"><h1>${esc(i.name)}</h1><div class="un-row"><span>${c.flag} ${esc(i.city)}, ${esc(c.name)}</span><span class="ts-inl">${i.verified ? loz("Verified buyer", "success") : loz("Unverified")}${tip("verified")}</span><span class="un-tag un-tag--plain">${esc(i.type)}</span></div></div></div>
-        <div class="un-row"><button class="un-btn un-btn--default un-btn--icon" data-act="star" aria-pressed="${star}" aria-label="${star ? "Remove from" : "Add to"} shortlist">${I(star ? "star-fill" : "star")}</button><button class="un-btn un-btn--default" data-act="pay">${I("wallet")}Set up payment</button><button class="un-btn un-btn--primary" data-act="contact">${I("mail")}Contact importer</button></div></div></div>
-      ${!i.verified ? `<div class="un-section-msg un-section-msg--warning">${I("warning", 24)}<div class="un-section-msg-body"><h4>This buyer is not verified yet</h4><p>We could not confirm their trade licence. Use a Letter of Credit ${tip("lc")} or escrow rather than open credit for a first order.</p></div></div>` : ""}
-      <div class="ts-cols ts-cols-4">
-        <div class="un-card"><div class="un-kpi-label">Annual imports</div><div class="un-kpi-value">${usdM(i.importM)}</div><span class="ts-subtlest">all origins</span></div>
-        <div class="un-card"><div class="un-kpi-label">Shipments per year</div><div class="un-kpi-value">${i.shipments}</div><span class="ts-subtlest">${i.indianSuppliers} Indian suppliers</span></div>
-        <div class="un-card"><div class="un-kpi-label">Trade score ${tip("tradescore")}</div><div class="un-kpi-value">${i.score}</div>${meter(i.score)}<span class="ts-subtlest">${i.verified ? "Verified" : "Not verified"} · ${usdM(i.importM)} a year · since ${i.since}</span></div>
-        <div class="un-card"><div class="un-kpi-label">Typical reply</div><div class="un-kpi-value">${i.reply} day${i.reply > 1 ? "s" : ""}</div><span class="ts-subtlest">buying since ${i.since}</span></div>
-      </div>
-      <div class="ts-split">
-        <div class="un-stack-lg">
-          <div class="un-card"><h3 class="un-h-xs">What they buy, and your margin</h3>
-            <div class="ts-table-wrap"><table class="un-table"><thead><tr><th>Product</th><th class="un-num">Price paid</th><th class="un-num">Duty ${tip("tariff")}</th><th>Best route from India</th><th class="un-num">Your margin</th><th></th></tr></thead><tbody>
-            ${fits.map((f) => `<tr data-act="plan" data-p="${f.pid}"><td><a class="ts-rowlink" href="${hashFor("plan", { p: f.pid, cc: i.cc })}"><b>${esc(P(f.pid).name)}</b></a>${f.mine ? " " + loz("You export this", "new") : ""}<br><span class="ts-subtlest">HS ${P(f.pid).hs}</span></td><td class="un-num">${usd(f.price, 2)}/kg</td><td class="un-num">${f.m && f.m.tariff ? pct(f.m.tariff) : "0%"}</td><td>${esc(f.best.gateway.name)}<br><span class="ts-subtlest">${f.best.days} days to ${esc(f.best.dest)}</span></td><td class="un-num ${f.best.margin >= 0 ? "ts-pos" : "ts-neg"}">${pct(f.best.margin)}</td><td aria-hidden="true">${I("chevron-right")}</td></tr>`).join("")}
-            </tbody></table></div></div>
-          <div class="un-card"><div class="ts-card-head"><h3 class="un-h-xs">Shipments received, last 12 months</h3><span class="ts-subtlest">${i.hist.reduce((s, v) => s + v, 0)} shipments · sample data</span></div>
-            <div class="ts-hist" role="img" aria-label="Monthly shipments over the last 12 months: ${i.hist.map((v, k) => `${months[(now + 1 + k) % 12]} ${v}`).join(", ")}">${i.hist.map((v, k) => `<div><b>${v}</b><i style="height:${Math.round((v / maxH) * 72)}px"></i><span>${months[(now + 1 + k) % 12].slice(0, 1)}</span></div>`).join("")}</div></div>
-          <div class="un-card"><h3 class="un-h-xs">Buying profile</h3><dl class="ts-kv"><dt>Business type</dt><dd>${esc(i.type)}</dd><dt>Importing since</dt><dd>${i.since}</dd><dt>Preferred payment</dt><dd>${esc(payName)}</dd><dt>Typical order</dt><dd>${esc(i.moq)}</dd><dt>Port of entry</dt><dd>${esc(c.port)}</dd><dt>Trade agreement ${tip("fta")}</dt><dd>${c.fta ? `India–${esc(c.name)} ${esc(c.fta)}: claim lower duty with a certificate of origin` : "None. Standard (MFN) duty applies"}</dd></dl></div>
-        </div>
-        <div class="un-stack-lg">
-          <div class="un-card"><h3 class="un-h-xs">Contact</h3><div class="un-avatar-item"><span class="un-avatar un-avatar--purple">${initials(i.contact.name)}</span><div class="un-stack" style="gap:0"><b>${esc(i.contact.name)}</b><span class="ts-subtlest">${esc(i.contact.role)}</span></div></div>
-            <dl class="ts-kv" style="grid-template-columns:70px minmax(0,1fr)"><dt>Email</dt><dd>${esc(i.contact.email)}</dd><dt>Phone</dt><dd>${esc(i.contact.phone)}</dd></dl>
-            <button class="un-btn un-btn--primary un-btn--full" data-act="contact">${I("send")}Send a message</button>
-            ${thread ? `<a class="un-btn un-btn--subtle un-btn--full" href="#/inbox?t=${i.id}">${I("message")}Open conversation (${thread.msgs.length})</a>` : ""}
-          </div>
-          <div class="un-card" style="padding:0;overflow:hidden"><div class="ts-map ts-map-mini" id="mini-map"></div></div>
-          ${pays.length ? `<div class="un-card"><h3 class="un-h-xs">Payment requests</h3>${pays.map((p) => `<button class="un-btn un-btn--subtle un-btn--full" style="justify-content:space-between" data-act="showpay" data-id="${p.id}"><span>${esc(p.id)} · ${money(p.amount, p.currency)}</span>${payLoz(p)}</button>`).join("")}</div>` : ""}
-        </div>
-      </div></div>`,
-      mount() {
-        makeMap($("#mini-map"), [i], { fit: true });
-        acts.star = (el) => { toggleStar(i.id); const on = S.shortlist.includes(i.id); el.setAttribute("aria-pressed", on); el.innerHTML = I(on ? "star-fill" : "star"); };
-        acts.contact = () => openContact(i);
-        acts.pay = () => openPayment({ impId: i.id });
-        acts.plan = (el) => go(hashFor("plan", { p: el.dataset.p, cc: i.cc }));
-        acts.showpay = (el) => openPayDetail(el.dataset.id);
-      },
-    };
+  // Recommended buyers on the overview, for listed exporters.
+  function buyerCard(i) {
+    return `<div class="un-card ts-imp-card" data-act="openbuyer" data-id="${buyerRef(i)}">
+      <div class="ts-imp-head"><span class="un-avatar un-avatar--l un-avatar--square" aria-hidden="true">${initials(i.name)}</span><div class="un-stack" style="gap:2px;flex:1;min-width:0"><h3><a class="ts-rowlink" href="${buyerHref(i)}">${esc(i.name)}</a></h3><span class="ts-subtlest">${esc(i.city)}, ${esc(C(i.cc).name)}</span></div>${starBtn(i, "un-btn--compact")}</div>
+      <div class="un-row">${i.verified ? loz("Verified buyer", "success") : loz("Not verified")}<span class="un-tag un-tag--plain">${esc(i.type)}</span></div>
+      <div class="ts-tags">${i.products.map((p) => `<span class="un-tag${S.products.includes(p) ? "" : " un-tag--plain"}">${esc(P(p).name)}</span>`).join("")}</div>
+      <div class="ts-imp-stats"><div><b>${usdM(i.importM)}</b><span>imports a year</span></div><div><b>${i.shipments}</b><span>shipments a year</span></div><div><b>${i.score}</b><span>trade score</span></div></div>
+    </div>`;
+  }
+  function wireBuyerCards() {
+    acts.openbuyer = (el, e) => { if (!e.target.closest("[data-act=star]")) go(buyerHref(byRef(el.dataset.id))); };
+    acts.star = (el) => { const i = byRef(el.dataset.id); toggleStar(i); const on = S.shortlist.includes(i.id); el.setAttribute("aria-pressed", on); el.innerHTML = I(on ? "star-fill" : "star"); };
   }
 
   // ---------------------------------------------------------------- contact
   function templates(i, pid) {
-    const p = P(pid), f = S.form, first = i.contact.name.split(" ")[0];
+    const p = P(pid), f = S.form, l = loadFor(pid, i.cc), r = T.bestRoute(l), first = i.contact.name.split(" ")[0];
     const sign = `\n\nBest regards,\n${f.company}\nIEC ${f.iec} · TradeSetu listed exporter ${S.exporterId}\n${f.email}`;
     return {
-      intro: { s: `Indian supplier of ${p.name.toLowerCase()}: introduction`, b: `Dear ${first},\n\nWe are ${f.company}, a verified exporter of ${p.name.toLowerCase()} (HS ${p.hs}) based in India. We see that ${i.name} imports this product regularly, and we would like to be considered as a supplier.\n\nWe ship from ${(D.DISPATCH.find((d) => d.id === f.dispatch) || D.DISPATCH[1]).name} with full export documentation, and our RCMC is from ${f.epc}.\n\nCould we set up a short call to understand your specifications and volumes?` + sign },
-      rfq: { s: `Quotation: ${p.name} CIF ${C(i.cc).port}`, b: `Dear ${first},\n\nPlease find our indicative offer for ${p.name.toLowerCase()} (HS ${p.hs}):\n\n• Price: USD ${T.marketPrice(pid, i.cc).toFixed(2)}/kg CIF ${C(i.cc).port}\n• Minimum order: ${i.moq}\n• Lead time: 3–4 weeks from confirmed order\n• Payment: ${{ LC: "Letter of Credit at sight", Advance: "30% advance, 70% against copy of bill of lading", Escrow: "Escrow, released on delivery" }[i.pay]}\n\nThe offer is valid for 15 days. Happy to adjust to your specification.` + sign },
+      intro: { s: `Indian supplier of ${p.name.toLowerCase()}: introduction`, b: `Dear ${first},\n\nWe are ${f.company}, a verified exporter of ${p.name.toLowerCase()} (HS ${p.hs}) based in India. We see that ${i.name} imports this product regularly, and we would like to be considered as a supplier.\n\nWe ship from ${dispatchFrom(l.dispatch).name} with full export documentation, and our RCMC is from ${f.epc}.\n\nCould we set up a short call to understand your specifications and volumes?` + sign },
+      rfq: { s: `Quotation: ${p.name} CIF ${C(i.cc).port}`, b: `Dear ${first},\n\nPlease find our indicative offer for ${p.name.toLowerCase()} (HS ${p.hs}):\n\n• Quantity: ${tonnes(l.qty)}\n• Price: USD ${l.price.toFixed(2)}/kg CIF ${C(i.cc).port}\n• Transit: about ${r.days} days from our factory, by ${r.mode} via ${shortName(r.gateway)}\n• Payment: ${{ LC: "Letter of Credit at sight", Advance: "30% advance, 70% against copy of bill of lading", Escrow: "Escrow, released on delivery" }[i.pay]}\n\nThe offer is valid for 15 days. Happy to adjust to your specification.` + sign },
       sample: { s: `Free samples of our ${p.name.toLowerCase()}`, b: `Dear ${first},\n\nWe would like to send ${i.name} free samples of our ${p.name.toLowerCase()} so your quality team can evaluate them. We cover the courier cost.\n\nPlease confirm the delivery address and the person who should receive them.` + sign },
     };
   }
@@ -1118,12 +1120,12 @@
           sendMessage(i, b, s, $("#c-a", el).checked);
           api.close();
           toast(`Message sent to ${i.contact.name}`);
-          if (["importer", "inbox"].includes(parse().path[0])) render();
+          refresh();
         });
       },
     });
   }
-  // Payment events also appear in the importer's conversation, so the deal's history lives in one place.
+  // Payment events also appear in the buyer's conversation, so the deal's history stays in one place.
   function logToThread(impId, text, payId) {
     const t = S.threads[impId] || (S.threads[impId] = { msgs: [], unread: false });
     const m = { from: "sys", text, payId, at: Date.now() };
@@ -1141,36 +1143,108 @@
     setTimeout(() => {
       const first = i.contact.name.split(" ")[0];
       t.msgs.push({ from: "them", text: `Hello, and thank you for reaching out. I've shared your ${attach ? "profile and catalogue" : "message"} with our sourcing team. We review new Indian suppliers every week and I'll come back to you within ${i.reply} business day${i.reply > 1 ? "s" : ""}.\n\nRegards,\n${first}`, at: Date.now(), auto: true });
-      t.unread = !(parse().path[0] === "inbox" && new URLSearchParams(location.hash.split("?")[1]).get("t") === i.id);
+      t.unread = openDeal !== i.id;
       t.updated = Date.now();
       save();
-      const pth = parse().path[0];
-      if (pth === "inbox") render(); else renderChrome(pth === "importer" ? "importers" : pth || "");
+      refresh(); renderChrome(parse().path[0] || "");
     }, 2600);
   }
 
-  // ---------------------------------------------------------------- inbox
-  function inbox(q) {
-    const ids = Object.keys(S.threads).sort((a, b) => (S.threads[b].updated || 0) - (S.threads[a].updated || 0));
-    if (!ids.length) return { title: "Messages", html: `<div class="ts-page"><div class="un-pageheader"><div class="un-pageheader-main"><h1>Messages</h1></div></div><div class="un-card un-card--flat"><div class="un-empty"><span class="un-tile un-tile--xl un-tile--subtle">${I("message", 28)}</span><h3>No conversations yet</h3><p>Open an importer's profile and send a message. Replies show up here.</p><a class="un-btn un-btn--primary" href="#/importers">Browse importers</a></div></div></div>` };
-    const cur = ids.includes(q.get("t")) ? q.get("t") : ids[0];
-    const i = IMP(cur), t = S.threads[cur];
-    if (t.unread) { t.unread = false; save(); }
+  // ---------------------------------------------------------------- deals
+  // One deal per buyer. It is worked out from the messages and payment requests already stored, so there is
+  // nothing extra to keep in step: a stage is reached when the message or request that proves it exists.
+  let openDeal = null; // the buyer whose deal is on screen
+  const feeOf = (p) => { const m = T.PAY[p.method]; return p.amount * m.fee + m.flat * (T.FX.USD / T.FX[p.currency]); };
+  function dealOf(id) {
+    const i = IMP(id), th = S.threads[id] || { msgs: [] }, pays = S.payments.filter((p) => p.impId === id), active = pays.find((p) => p.status !== "cancelled");
+    const said = th.msgs.filter((m) => m.from !== "sys"), last = said[said.length - 1];
+    // The product of the newest request, or the one named in the newest subject line, or one you both trade.
+    const subjects = said.filter((m) => m.from === "me" && m.subject).map((m) => m.subject.toLowerCase()).reverse();
+    const pid = (active && active.pid) || subjects.map((s) => i.products.find((p) => s.includes(P(p).name.toLowerCase()))).find(Boolean) || i.products.find((p) => S.products.includes(p)) || i.products[0];
+    const open = active && active.status !== "paid";
+    const state = th.unread ? ["New reply", "new"] : open ? (active.status === "lc" ? ["With their bank", "inprogress"] : ["Payment requested", "moved"]) : active ? ["Paid", "success"] : last && last.from === "them" ? ["Replied", ""] : ["Waiting for reply", ""];
     return {
-      title: "Messages",
-      html: `<div class="ts-page"><div class="un-pageheader"><div class="un-pageheader-main"><h1>Messages</h1></div></div>
-      <div class="ts-inbox"><div class="ts-threads">${ids.map((id) => { const x = IMP(id), th = S.threads[id], last = th.msgs.filter((m) => m.from !== "sys").slice(-1)[0]; return `<button data-act="thread" data-id="${id}" aria-current="${id === cur}"><b>${esc(x.name)}</b>${th.unread ? " " + loz("New", "new") : ""}<span>${last ? (last.from === "me" ? "You: " : "") + esc(last.text.slice(0, 80)) : ""}</span></button>`; }).join("")}</div>
-      <div class="ts-convo"><div class="ts-convo-head"><div class="un-avatar-item"><span class="un-avatar un-avatar--square">${initials(i.name)}</span><div class="un-stack" style="gap:0"><b>${esc(i.contact.name)}</b><span class="ts-subtlest">${esc(i.contact.role)} · ${esc(i.name)}, ${C(i.cc).flag} ${esc(i.city)}</span></div></div><div class="un-row"><a class="un-btn un-btn--subtle" href="#/importer/${i.id}">Profile</a></div></div>
-      <div class="ts-convo-body" id="convo">${t.msgs.map((m) => m.from === "sys" ? `<span class="ts-sys${m.payId ? " ts-sys--pay" : ""}">${I(m.payId ? "wallet" : "check", 12)} ${esc(m.text)}${m.payId && S.payments.some((x) => x.id === m.payId) ? ` <button type="button" class="un-btn un-btn--link un-btn--compact" data-act="showpay" data-id="${esc(m.payId)}">View</button>` : ""}</span>` : `<div class="ts-bubble${m.from === "me" ? " ts-bubble--me" : ""}">${m.subject ? `<b>${esc(m.subject)}</b>\n\n` : ""}${esc(m.text)}${m.attach ? `\n\n📎 Company profile.pdf, Catalogue.pdf` : ""}<small>${when(m.at)}${m.auto ? " · auto-reply (sandbox)" : ""}</small></div>`).join("")}</div>
-      <div class="ts-convo-tools"><button type="button" class="un-btn un-btn--default un-btn--compact" data-act="quote">${I("file", 14)}Send a quote</button><button type="button" class="un-btn un-btn--default un-btn--compact" data-act="pay">${I("wallet", 14)}Request payment</button></div>
-      <form class="ts-convo-foot" id="reply"><div class="un-input"><input id="reply-in" placeholder="Write a reply" aria-label="Reply"></div><button class="un-btn un-btn--primary">${I("send")}Send</button></form></div></div></div>`,
+      i, th, pays, active, open, pid, state, updated: Math.max(th.updated || 0, ...pays.map((p) => p.created)),
+      stages: [["Message sent", said.some((m) => m.from === "me")], ["Buyer replied", said.some((m) => m.from === "them")], ["Payment requested", !!active], ["Paid", !!active && active.status === "paid"]],
+    };
+  }
+  const allDeals = () => [...new Set([...Object.keys(S.threads), ...S.payments.map((p) => p.impId)])].filter(IMP).map(dealOf).sort((a, b) => !!b.th.unread - !!a.th.unread || b.updated - a.updated);
+
+  function deals(q) {
+    if (!allDeals().length) return {
+      title: "Deals",
+      html: `<div class="pl pl--one"><div class="pl-top"><h1>Deals</h1></div><div class="pl-card pl-empty"><h2>Your first deal starts with a quote</h2><p class="ts-muted">Each buyer gets one deal. Messages, payment and the route stay together, so you never look for them on separate pages.</p><a class="un-btn un-btn--primary pl-btn" href="#/buyers">${I("users")}Choose a buyer</a></div></div>`,
+    };
+    const first = byRef(q.get("d"));
+    const st = { id: first && allDeals().some((x) => x.i === first) ? first.id : allDeals()[0].i.id };
+    const sum = (status) => S.payments.filter((p) => status.includes(p.status)).reduce((s, p) => s + toUSD(p.amount, p.currency), 0);
+    const parts = {
+      actions: ({ d }) => currencySeg() + (d.open ? "" : `<button type="button" class="un-btn un-btn--primary pl-btn pl-cta-top" data-act="pay">${I("wallet")}Request payment</button>`),
+      totals: () => `<div><dt>Waiting to be paid</dt><dd>${cash(sum(["awaiting", "lc"]))}</dd></div><div><dt>Received</dt><dd>${cash(sum(["paid"]))}</dd></div>`,
+      count: ({ all }) => `<h2 class="un-h-xs">${all.length} deal${all.length === 1 ? "" : "s"}</h2><span class="ts-subtlest">New replies first</span>`,
+      list: ({ all, d }) => all.map((x) => `<li><button type="button" class="pl-item" data-act="deal" data-id="${buyerRef(x.i)}" aria-pressed="${x.i === d.i}"><span class="pl-item-head pl-item-head--full"><b>${esc(x.i.name)}</b>${loz(...x.state)}</span><span class="pl-sum">${esc(P(x.pid).name)}, ${esc(C(x.i.cc).name)}</span>${x.active ? `<span class="pl-sum"><b>${money(x.active.amount, x.active.currency)}</b></span>` : ""}</button></li>`).join(""),
+      head: ({ d }) => `<div class="pl-who"><span class="un-avatar un-avatar--l un-avatar--square" aria-hidden="true">${initials(d.i.name)}</span><div><h2>${esc(d.i.name)}</h2><span class="ts-muted">${esc(P(d.pid).name)} to ${esc(d.i.city)}. <a class="un-link" href="${buyerHref(d.i)}">See buyer</a></span></div>${d.active ? `<div class="pl-big"><b>${money(d.active.amount, d.active.currency)}</b></div>` : ""}</div>
+        <ol class="pl-steps">${d.stages.map(([l, on]) => `<li class="${on ? "is-on" : ""}">${l}<span class="ts-sr">${on ? ", done" : ", not yet"}</span></li>`).join("")}</ol>`,
+      msghead: ({ d }) => `Messages with ${esc(d.i.contact.name)}`,
+      convo: ({ d }) => (d.th.msgs.length ? d.th.msgs.map((m) => m.from === "sys" ? `<span class="ts-sys${m.payId ? " ts-sys--pay" : ""}">${I(m.payId ? "wallet" : "check", 12)} ${esc(m.text)}${m.payId && S.payments.some((x) => x.id === m.payId) ? ` <button type="button" class="un-btn un-btn--link un-btn--compact" data-act="showpay" data-id="${esc(m.payId)}">View</button>` : ""}</span>` : `<div class="ts-bubble${m.from === "me" ? " ts-bubble--me" : ""}">${m.subject ? `<b>${esc(m.subject)}</b>\n\n` : ""}${esc(m.text)}${m.attach ? `\n\nAttached: Company profile.pdf, Catalogue.pdf` : ""}<small>${when(m.at)}${m.auto ? ", automatic reply (sandbox)" : ""}</small></div>`).join("") : `<span class="ts-sys">No messages yet</span>`),
+      pay: ({ d }) => {
+        const p = d.active, rest = d.pays.filter((x) => x !== p), row = (a, b) => `<div><dt>${a}</dt><dd>${b}</dd></div>`;
+        const other = rest.length ? `<h3 class="un-h-xs">Other requests</h3>${rest.map((x) => `<button type="button" class="un-btn un-btn--subtle un-btn--full pl-row" data-act="showpay" data-id="${esc(x.id)}"><span>${esc(x.id)}, ${money(x.amount, x.currency)}</span>${payLoz(x)}</button>`).join("")}` : "";
+        if (!p) return `<b>${esc(payName(d.i.pay))}</b><p class="ts-muted">This buyer usually pays this way. ${esc(T.PAY[d.i.pay].desc)}</p><button type="button" class="un-btn un-btn--primary pl-btn un-btn--full" data-act="pay">Request payment</button>${other}`;
+        return `<div class="pl-row"><b>${esc(payName(p.method))}</b>${payLoz(p)}</div><dl class="pl-kv">${row("Request", esc(p.id))}${row("Invoice", esc(p.invoice))}${row("Estimated fees", money(feeOf(p).toFixed(2), p.currency))}${row(p.status === "paid" ? "You received" : "You receive", money((p.amount - feeOf(p)).toFixed(2), p.currency))}${row("In rupees", inr((p.amount - feeOf(p)) * T.FX[p.currency]))}</dl><button type="button" class="un-btn ${d.open ? "un-btn--primary" : "un-btn--default"} pl-btn un-btn--full" data-act="showpay" data-id="${esc(p.id)}">Open the request</button>${d.open ? "" : `<button type="button" class="un-btn un-btn--subtle pl-btn un-btn--full" data-act="pay">Request another payment</button>`}${other}`;
+      },
+      route: ({ stops }) => stopList(stops),
+      note: ({ r, load }) => `Best route for ${tonnes(load.qty)}: ${r.days} days by ${r.mode}. Shipment tracking is not part of TradeSetu yet.`,
+      say: ({ d }) => `Deal with ${d.i.name}. ${d.state[0]}.`,
+    };
+    return {
+      title: "Deals",
+      html: `<div class="pl" id="deals">
+      <div class="pl-top"><h1>Deals</h1>${part("actions", "div", "pl-actions")}</div>
+      <p class="ts-sr" role="status" data-part="say"></p>
+      <div class="pl-side">
+        <section class="pl-card" aria-label="Payments">${part("totals", "dl", "pl-totals")}</section>
+        <div class="pl-head">${part("count", "div", "pl-count pl-count--wide")}</div>
+        <div class="pl-scroll">${part("list", "ul", "pl-list")}</div>
+      </div>
+      <div class="pl-main">
+        <section class="pl-sec pl-all">${part("head", "div", "pl-box")}</section>
+        <section class="pl-sec"><h2 class="un-h-xs" data-part="msghead"></h2><div class="pl-box pl-chat">${part("convo", "div", "pl-convo", 'id="convo" role="log" tabindex="0" aria-label="Messages"')}
+          <form class="pl-reply" id="reply"><div class="un-input"><input id="reply-in" placeholder="Write a reply" aria-label="Reply" autocomplete="off" maxlength="9000"></div><button class="un-btn un-btn--primary">${I("send")}Send</button></form>
+          <button type="button" class="un-btn un-btn--link" data-act="quote">Send a full quote instead</button></div></section>
+        <section class="pl-sec"><h2 class="un-h-xs">Payment</h2>${part("pay", "div", "pl-box pl-stack")}</section>
+        <section class="pl-sec"><h2 class="un-h-xs">Map overview</h2><div class="pl-slot"></div></section>
+        <section class="pl-sec"><h2 class="un-h-xs">Route</h2><div class="pl-box pl-stack">${part("route")}${part("note", "p", "ts-subtlest")}</div></section>
+        <p class="ts-subtlest pl-all">Sandbox: replies are automatic, no money moves and no request reaches the buyer.</p>
+      </div></div>`,
       mount() {
-        const cv = $("#convo"); cv.scrollTop = cv.scrollHeight;
-        acts.thread = (el) => go(hashFor("inbox", { t: el.dataset.id }));
-        acts.pay = () => openPayment({ impId: i.id });
-        acts.quote = () => openContact(i, null, "rfq");
+        window.TSMap.mount($(".pl-slot"));
+        const paintParts = painter($("#deals"), parts), drafts = {};
+        let seen = "";
+        const paint = () => {
+          if (!allDeals().length) return render();
+          openDeal = st.id;
+          const th = S.threads[st.id];
+          if (th && th.unread) { th.unread = false; save(); renderChrome("deals"); }
+          const all = allDeals(), d = all.find((x) => x.i.id === st.id) || all[0];
+          st.id = d.i.id;
+          const load = loadFor(d.pid, d.i.cc), r = T.bestRoute(load), stops = routeStops(r, d.i.cc, load.dispatch);
+          setQuery("deals", { d: buyerRef(d.i) });
+          paintParts({ all, d, r, load, stops });
+          window.TSMap.set({ sel: window.TSMap.lane(r, d.i.cc), lanes: [], stops, names: [] });
+          const now = st.id + d.th.msgs.length;
+          if (now !== seen) { const cv = $("#convo"); cv.scrollTop = cv.scrollHeight; seen = now; }
+        };
+        live = paint;
+        const box = $("#reply-in");
+        acts.deal = (el) => { drafts[st.id] = box.value; st.id = byRef(el.dataset.id).id; box.value = drafts[st.id] || ""; paint(); $(".pl-main").scrollTo(0, 0); };
+        acts.pay = () => openPayment({ impId: st.id, pid: dealOf(st.id).pid });
+        acts.quote = () => openContact(IMP(st.id), dealOf(st.id).pid, "rfq");
         acts.showpay = (el) => openPayDetail(el.dataset.id);
-        $("#reply").addEventListener("submit", (e) => { e.preventDefault(); const v = $("#reply-in").value.trim(); if (!v) return; sendMessage(i, v, null, false); render(); });
+        acts.cur = (el) => { S.money = { ...S.money, cur: el.dataset.v }; save(); paint(); };
+        acts.mapzoom = (el) => window.TSMap.zoom(+el.dataset.z);
+        $("#reply").addEventListener("submit", (e) => { e.preventDefault(); const v = box.value.trim(); if (!v) return; box.value = ""; sendMessage(IMP(st.id), v, null, false); paint(); box.focus(); });
+        paint();
       },
     };
   }
@@ -1179,22 +1253,22 @@
   const payLoz = (p) => ({ awaiting: loz("Awaiting payment", "moved"), paid: loz("Paid", "success"), cancelled: loz("Cancelled", "removed"), lc: loz("LC requested", "inprogress") }[p.status]);
   const toUSD = (amt, cur) => amt * (T.FX[cur] / T.FX.USD);
 
-  function openPayment({ impId } = {}) {
+  function openPayment({ impId, pid } = {}) {
     const imp0 = impId ? IMP(impId) : null;
     const pickable = D.IMPORTERS.slice().sort((a, b) => a.name.localeCompare(b.name));
     const st = { step: 0, impId: impId || pickable[0].id, method: imp0 ? (imp0.pay === "Advance" ? "Advance" : imp0.pay) : "LC", pid: null, currency: "USD", amount: 0, incoterm: "CIF", advance: 30, invoice: "PI-" + new Date().getFullYear() + "-" + String(100 + S.payments.length + 1).padStart(4, "0"), due: "" };
     const setDefaults = () => {
       const i = IMP(st.impId);
       const mine = i.products.filter((p) => S.products.includes(p));
-      st.pid = (mine[0] || i.products[0]);
-      st.amount = Math.round(T.marketPrice(st.pid, i.cc) * 18000);
+      st.pid = i.products.includes(pid) ? pid : mine[0] || i.products[0];
+      const l = loadFor(st.pid, i.cc);
+      st.amount = Math.round(l.price * l.qty);
       st.currency = { GB: "GBP", DE: "EUR", NL: "EUR", FR: "EUR", IT: "EUR", ES: "EUR", AE: "AED" }[i.cc] || "USD";
       if (st.currency !== "USD") st.amount = Math.round((st.amount * T.FX.USD) / T.FX[st.currency]);
     };
     setDefaults();
     const quote = () => {
-      const m = T.PAY[st.method];
-      const fee = st.amount * m.fee + m.flat * (T.FX.USD / T.FX[st.currency]);
+      const m = T.PAY[st.method], fee = feeOf(st);
       const net = st.amount - fee;
       return { m, fee, net, inr: net * T.FX[st.currency] };
     };
@@ -1208,7 +1282,7 @@
         const i = IMP(st.impId);
         const tracker = `<ol class="un-tracker" style="list-style:none;margin:0 0 16px;padding:0">${["Method", "Details", "Review"].map((s, k) => `<li class="un-step${k < st.step ? " un-step--done" : k === st.step ? " un-step--current" : ""}"><div class="un-step-line"><span></span><i></i></div>${s}</li>`).join("")}</ol>`;
         if (st.step === 0) return {
-          body: tracker + `<div class="un-stack-lg">${impId ? `<div class="un-avatar-item"><span class="un-avatar un-avatar--s un-avatar--square">${initials(i.name)}</span><span><b>${esc(i.name)}</b> · ${C(i.cc).flag} ${esc(C(i.cc).name)} · prefers ${esc({ LC: "Letter of Credit", Advance: "advance by wire", Escrow: "escrow" }[i.pay])}</span></div>` : select({ id: "p-imp", label: "Importer", options: pickable.map((x) => [x.id, `${x.name} (${C(x.cc).name})`]), value: st.impId, attrs: 'data-p="imp"' })}
+          body: tracker + `<div class="un-stack-lg">${impId ? `<div class="un-avatar-item"><span class="un-avatar un-avatar--s un-avatar--square">${initials(i.name)}</span><span><b>${esc(i.name)}</b> · ${C(i.cc).flag} ${esc(C(i.cc).name)} · prefers ${esc({ LC: "Letter of Credit", Advance: "advance by wire", Escrow: "escrow" }[i.pay])}</span></div>` : select({ id: "p-imp", label: "Buyer", options: pickable.map((x) => [x.id, `${x.name} (${C(x.cc).name})`]), value: st.impId, attrs: 'data-p="imp"' })}
             <div class="ts-methods" role="radiogroup" aria-label="Payment method">${Object.entries(T.PAY).map(([k, m]) => `<button class="ts-method" role="radio" aria-checked="${st.method === k}" data-m="${k}"><span class="un-tile un-tile--s un-tile--subtle">${I(m.icon, 14)}</span><span><b>${esc(m.name)}${k === i.pay ? " · buyer's choice" : ""}</b><small>${esc(m.desc)}</small><br><small>Fee about ${(m.fee * 100).toFixed(m.fee < 0.01 ? 2 : 1)}%${m.flat ? " + $" + m.flat : ""} · ${esc(m.days)}</small></span></button>`).join("")}</div>
             ${!i.verified && (st.method === "Link" || st.method === "Advance") ? `<div class="un-section-msg un-section-msg--warning">${I("warning", 24)}<div class="un-section-msg-body"><h4>Unverified buyer</h4><p>For a first order with an unverified buyer, a Letter of Credit or escrow protects you better.</p></div></div>` : ""}</div>`,
           foot: `<button class="un-btn un-btn--subtle" data-close>Cancel</button><button class="un-btn un-btn--primary" data-p="next">Continue${I("arrow-right")}</button>`,
@@ -1218,7 +1292,7 @@
             ${select({ id: "p-pid", label: "Product", options: i.products.map((p) => [p, P(p).name]), value: st.pid, attrs: 'data-p="pid"' })}
             ${field({ id: "p-inv", label: "Proforma invoice number", value: st.invoice })}
             ${select({ id: "p-cur", label: "Invoice currency", options: Object.keys(T.FX).map((k) => [k, k]), value: st.currency, attrs: 'data-p="f"' })}
-            ${field({ id: "p-amt", label: "Invoice amount", type: "number", value: st.amount, help: `About one 20ft container at the ${C(i.cc).name} market price`, attrs: 'data-p="f" min="1" step="1"' })}
+            ${field({ id: "p-amt", label: "Invoice amount", type: "number", value: st.amount, help: `Filled in from ${tonnes(loadFor(st.pid, i.cc).qty)} at ${usd(loadFor(st.pid, i.cc).price, 2)} per kg`, attrs: 'data-p="f" min="1" step="1"' })}
             ${select({ id: "p-inco", label: `Incoterm ${tip("incoterms")}`, options: [["FOB", "FOB: buyer arranges freight"], ["CFR", "CFR: you pay freight"], ["CIF", "CIF: you pay freight and insurance"], ["DAP", "DAP: delivered to buyer"]], value: st.incoterm, attrs: 'data-p="f"' })}
             ${st.method === "Advance" ? `<div class="un-field"><label class="un-label" for="p-adv">Advance: <span id="adv-v">${st.advance}%</span></label><input id="p-adv" type="range" min="10" max="100" step="5" value="${st.advance}" data-p="f" style="width:100%;accent-color:var(--ds-background-brand-bold)"></div>` : `<div class="un-field"><span class="un-label">Settlement account</span><div class="un-input un-input--disabled"><input value="${esc(S.form.bank)} · AD ${esc(S.form.adcode)}" disabled aria-label="Settlement account"></div></div>`}
             <div class="ts-span-2 un-card un-card--sunken" style="padding:12px 16px"><span class="ts-muted" id="p-terms">${esc(termsText())}</span></div></div>`,
@@ -1226,7 +1300,7 @@
         };
         const qd = quote();
         return {
-          body: tracker + `<div class="un-stack-lg"><dl class="ts-kv"><dt>Importer</dt><dd>${esc(i.name)}, ${esc(C(i.cc).name)}</dd><dt>Method</dt><dd>${esc(qd.m.name)}</dd><dt>Invoice</dt><dd>${esc(st.invoice)} · ${esc(P(st.pid).name)} · ${esc(st.incoterm)}</dd><dt>Terms</dt><dd>${esc(termsText())}</dd></dl>
+          body: tracker + `<div class="un-stack-lg"><dl class="ts-kv"><dt>Buyer</dt><dd>${esc(i.name)}, ${esc(C(i.cc).name)}</dd><dt>Method</dt><dd>${esc(qd.m.name)}</dd><dt>Invoice</dt><dd>${esc(st.invoice)} · ${esc(P(st.pid).name)} · ${esc(st.incoterm)}</dd><dt>Terms</dt><dd>${esc(termsText())}</dd></dl>
           <div class="un-card un-card--sunken"><div class="ts-bars">
             <div class="ts-bar-row" style="grid-template-columns:minmax(0,1fr) auto"><span>Invoice amount</span><span><b>${money(st.amount, st.currency)}</b></span></div>
             <div class="ts-bar-row" style="grid-template-columns:minmax(0,1fr) auto"><span>Estimated fees</span><span>−${money(qd.fee.toFixed(2), st.currency)}</span></div>
@@ -1234,7 +1308,7 @@
             <div class="ts-bar-row" style="grid-template-columns:minmax(0,1fr) auto"><span>In rupees (sample rate ₹${T.FX[st.currency]} per ${st.currency})</span><span><b>${inr(qd.inr)}</b></span></div>
           </div></div>
           <div class="un-section-msg">${I("info", 24)}<div class="un-section-msg-body"><h4>Compliance handled</h4><p>Proceeds settle into your AD bank account under your IEC, and the e-BRC ${tip("ebrc")} is generated when the money arrives. Remember the RBI time limit for getting paid ${tip("realisation")}.</p></div></div>
-          <span class="ts-subtlest">Sandbox mode: no money moves and no request is sent to the importer.</span></div>`,
+          <span class="ts-subtlest">Sandbox mode: no money moves and no request is sent to the buyer.</span></div>`,
           foot: `<button class="un-btn un-btn--subtle" data-p="back">${I("arrow-left")}Back</button><button class="un-btn un-btn--primary" data-p="create">${I("check")}${st.method === "LC" ? "Send LC request" : "Create payment request"}</button>`,
         };
       },
@@ -1250,20 +1324,19 @@
         $$("[data-m]", el).forEach((b) => b.addEventListener("click", () => { st.method = b.dataset.m; api.update(); }));
         $$("[data-p=f]", el).forEach((n) => n.addEventListener("input", read));
         const imp = $("[data-p=imp]", el); imp && imp.addEventListener("change", () => { st.impId = imp.value; const x = IMP(st.impId); st.method = x.pay; setDefaults(); api.update(); });
-        const pidSel = $("[data-p=pid]", el); pidSel && pidSel.addEventListener("change", () => { read(); st.pid = pidSel.value; const cur = st.currency; st.amount = Math.round((T.marketPrice(st.pid, IMP(st.impId).cc) * 18000 * T.FX.USD) / T.FX[cur]); api.update(); });
+        const pidSel = $("[data-p=pid]", el); pidSel && pidSel.addEventListener("change", () => { read(); st.pid = pidSel.value; const cur = st.currency; st.amount = Math.round((loadFor(st.pid, IMP(st.impId).cc).price * loadFor(st.pid, IMP(st.impId).cc).qty * T.FX.USD) / T.FX[cur]); api.update(); });
         el.querySelectorAll("[data-p=next]").forEach((b) => b.addEventListener("click", () => { read(); if (st.step === 1 && !(st.amount > 0)) { $("#p-amt", el).focus(); return; } st.step++; api.update(); }));
         el.querySelectorAll("[data-p=back]").forEach((b) => b.addEventListener("click", () => { read(); st.step--; api.update(); }));
         const cr = $("[data-p=create]", el);
         cr && cr.addEventListener("click", () => {
           const id = "PR-" + String(Date.now()).slice(-6);
-          const rec = { id, impId: st.impId, method: st.method, pid: st.pid, currency: st.currency, amount: st.amount, incoterm: st.incoterm, advance: st.advance, invoice: st.invoice, terms: termsText(), status: st.method === "LC" ? "lc" : "awaiting", created: Date.now(), link: `https://pay.tradesetu.example/sandbox/${id.toLowerCase()}`, events: [{ t: "Created", at: Date.now() }, { t: st.method === "LC" ? "LC application sent to importer's bank" : "Payment request sent to importer", at: Date.now() }] };
+          const rec = { id, impId: st.impId, method: st.method, pid: st.pid, currency: st.currency, amount: st.amount, incoterm: st.incoterm, advance: st.advance, invoice: st.invoice, terms: termsText(), status: st.method === "LC" ? "lc" : "awaiting", created: Date.now(), link: `https://pay.tradesetu.example/sandbox/${id.toLowerCase()}`, events: [{ t: "Created", at: Date.now() }, { t: st.method === "LC" ? "LC application sent to buyer's bank" : "Payment request sent to buyer", at: Date.now() }] };
           S.payments.unshift(rec);
           logToThread(st.impId, `${st.method === "LC" ? "LC request" : "Payment request"} ${id} sent: ${money(st.amount, st.currency)} by ${T.PAY[st.method].name}`, id);
           save();
           api.close();
           toast(st.method === "LC" ? "LC request sent" : "Payment request created");
-          const pth = parse().path[0];
-          if (pth === "payments" || pth === "importer" || pth === "inbox" || pth === "") render();
+          refresh();
           openPayDetail(id);
         });
       },
@@ -1280,22 +1353,21 @@
       render: () => ({
         title: `${p.id} · ${money(p.amount, p.currency)}`,
         body: `<div class="un-stack-lg"><div class="un-row" style="justify-content:space-between">${payLoz(p)}<span class="ts-subtlest">${esc(T.PAY[p.method].name)}</span></div>
-          <dl class="ts-kv"><dt>Importer</dt><dd>${esc(i.name)}, ${C(i.cc).flag} ${esc(C(i.cc).name)}</dd><dt>Invoice</dt><dd>${esc(p.invoice)} · ${esc(P(p.pid).name)} · ${esc(p.incoterm)}</dd><dt>Terms</dt><dd>${esc(p.terms)}</dd><dt>Settles to</dt><dd>${esc(S.form.bank)} · AD ${esc(S.form.adcode)}</dd></dl>
-          ${p.method !== "LC" ? `<div class="un-stack" style="gap:4px"><span class="un-label">Payment link for the importer</span><div class="ts-paylink"><code>${esc(p.link)}</code><button class="un-btn un-btn--subtle un-btn--compact" data-x="copy">${I("copy", 14)}Copy</button></div></div>` : ""}
+          <dl class="ts-kv"><dt>Buyer</dt><dd>${esc(i.name)}, ${C(i.cc).flag} ${esc(C(i.cc).name)}</dd><dt>Invoice</dt><dd>${esc(p.invoice)} · ${esc(P(p.pid).name)} · ${esc(p.incoterm)}</dd><dt>Terms</dt><dd>${esc(p.terms)}</dd><dt>Settles to</dt><dd>${esc(S.form.bank)} · AD ${esc(S.form.adcode)}</dd></dl>
+          ${p.method !== "LC" ? `<div class="un-stack" style="gap:4px"><span class="un-label">Payment link for the buyer</span><div class="ts-paylink"><code>${esc(p.link)}</code><button class="un-btn un-btn--subtle un-btn--compact" data-x="copy">${I("copy", 14)}Copy</button></div></div>` : ""}
           <div class="un-stack" style="gap:4px"><span class="un-label">Activity</span><ul class="ts-checks">${p.events.map((e) => `<li data-s="ok"><span class="ts-check-ic">${I("check", 16)}</span><div><b>${esc(e.t)}</b><small>${when(e.at)}</small></div></li>`).join("")}</ul></div>
-          <span class="ts-subtlest">Sandbox: use the button below to simulate the importer paying.</span></div>`,
+          <span class="ts-subtlest">Sandbox: use the button below to simulate the buyer paying.</span></div>`,
         foot: p.status === "awaiting" || p.status === "lc" ? `<button class="un-btn un-btn--subtle" data-x="cancel">Cancel request</button><button class="un-btn un-btn--primary" data-x="paid">${I("check")}${p.status === "lc" ? "Simulate LC opened and paid" : "Simulate payment received"}</button>` : `<button class="un-btn un-btn--default" data-close>Close</button>`,
       }),
       wire(el, api) {
         const c = $("[data-x=copy]", el); c && c.addEventListener("click", () => { (navigator.clipboard ? navigator.clipboard.writeText(p.link) : Promise.reject()).then(() => toast("Link copied"), () => toast("Copy failed. Select the link and copy it.", "warning")); });
         const pd = $("[data-x=paid]", el); pd && pd.addEventListener("click", () => {
           const now = Date.now();
-          if (p.status === "lc") p.events.push({ t: "LC opened by importer's bank", at: now }, { t: "Documents presented and accepted", at: now });
+          if (p.status === "lc") p.events.push({ t: "LC opened by buyer's bank", at: now }, { t: "Documents presented and accepted", at: now });
           p.events.push({ t: `Received ${money(p.amount, p.currency)} in ${S.form.bank}`, at: now }, { t: "e-BRC generated (sandbox)", at: now });
           p.status = "paid"; logToThread(p.impId, `${p.id} paid: ${money(p.amount, p.currency)} received in ${S.form.bank}`, p.id); save(); api.update(); toast("Payment received");
-          const pth = parse().path[0]; if (["payments", "importer", "inbox", ""].includes(pth)) render();
+          refresh();
         });
-        const refresh = () => { const pth = parse().path[0]; if (["payments", "importer", "inbox", ""].includes(pth)) render(); };
         const cn = $("[data-x=cancel]", el); cn && cn.addEventListener("click", () => {
           const prev = p.status;
           p.status = "cancelled"; p.events.push({ t: "Request cancelled", at: Date.now() });
@@ -1310,26 +1382,6 @@
         });
       },
     });
-  }
-
-  function payments() {
-    const list = S.payments;
-    const sum = (st) => list.filter((p) => st.includes(p.status)).reduce((s, p) => s + toUSD(p.amount, p.currency), 0);
-    const recvINR = list.filter((p) => p.status === "paid").reduce((s, p) => s + p.amount * (1 - T.PAY[p.method].fee) * T.FX[p.currency], 0);
-    return {
-      title: "Payments",
-      html: `<div class="ts-page"><div class="un-pageheader"><div class="un-pageheader-main"><div class="un-stack" style="gap:4px"><h1>Payments</h1><span class="ts-muted">Letters of Credit, wire advances, escrow and payment links, all settling into your AD bank account.</span></div><button class="un-btn un-btn--primary" data-act="new">${I("plus")}New payment request</button></div></div>
-      <div class="ts-cols ts-cols-3">
-        <div class="un-card"><div class="un-kpi-label">Awaiting</div><div class="un-kpi-value">${usd(sum(["awaiting", "lc"]))}</div><span class="ts-subtlest">${list.filter((p) => ["awaiting", "lc"].includes(p.status)).length} open requests (USD equivalent)</span></div>
-        <div class="un-card"><div class="un-kpi-label">Received</div><div class="un-kpi-value">${usd(sum(["paid"]))}</div><span class="ts-subtlest">${list.filter((p) => p.status === "paid").length} paid</span></div>
-        <div class="un-card"><div class="un-kpi-label">Credited in rupees</div><div class="un-kpi-value">${inr(recvINR)}</div><span class="ts-subtlest">after fees, at sample rates</span></div>
-      </div>
-      ${list.length ? `<div class="un-card"><div class="ts-table-wrap"><table class="un-table"><thead><tr><th>Request</th><th>Importer</th><th>Method</th><th class="un-num">Amount</th><th>Status</th><th>Created</th></tr></thead><tbody>
-        ${list.map((p) => { const i = IMP(p.impId); return `<tr data-act="open" data-id="${p.id}"><td><button type="button" class="ts-rowlink" aria-label="Open payment request ${esc(p.id)}"><b>${esc(p.id)}</b></button><br><span class="ts-subtlest">${esc(p.invoice)}</span></td><td>${C(i.cc).flag} ${esc(i.name)}</td><td>${esc(T.PAY[p.method].name)}</td><td class="un-num">${money(p.amount, p.currency)}</td><td>${payLoz(p)}</td><td class="ts-subtlest ts-nowrap">${when(p.created)}</td></tr>`; }).join("")}
-      </tbody></table></div></div>` : `<div class="un-card un-card--flat"><div class="un-empty"><span class="un-tile un-tile--xl un-tile--subtle">${I("wallet", 28)}</span><h3>No payment requests yet</h3><p>Set up how an importer pays you: Letter of Credit, advance by wire, escrow or a payment link.</p><button class="un-btn un-btn--primary" data-act="new">${I("plus")}New payment request</button></div></div>`}
-      </div>`,
-      mount() { acts.new = () => openPayment(); acts.open = (el) => openPayDetail(el.dataset.id); },
-    };
   }
 
   // ---------------------------------------------------------------- trade terms
@@ -1356,7 +1408,7 @@
   const sbtn = $("#search-btn");
   sbtn.innerHTML = I("search");
   sbtn.addEventListener("click", () => { $(".ts-topnav").classList.add("is-searching"); sbtn.setAttribute("aria-expanded", "true"); $("#global-search").focus(); });
-  // Header search: grouped suggestions (combobox + listbox). Enter with nothing highlighted searches importers, as before.
+  // Header search: grouped suggestions (combobox + listbox). Enter with nothing highlighted searches buyers.
   const sIn = $("#global-search"), sList = $("#search-list");
   let sItems = [], sActive = -1;
   function suggest(raw) {
@@ -1364,16 +1416,17 @@
     if (t.length < 2) return [];
     const has = (x) => String(x).toLowerCase().includes(t), out = [];
     const first = (f) => (a, b) => String(f(b)).toLowerCase().startsWith(t) - String(f(a)).toLowerCase().startsWith(t); // prefix matches first
-    [...NAV, ["terms", "book", "Trade terms"]].filter(([p, , l]) => has(l) || (p === "plan" && has("markets route planner"))).slice(0, 2).forEach(([pth, ic, l]) => out.push({ g: "Pages", ic, label: l, href: "#/" + pth }));
+    [...NAV, ["terms", "book", "Trade terms"]].filter(([p, , l]) => has(l) || (has({ plan: "markets route planner", buyers: "importers", deals: "messages payments", licences: "verification" }[p] || ""))).slice(0, 2).forEach(([pth, ic, l]) => out.push({ g: "Pages", ic, label: l, href: "#/" + pth }));
     D.PRODUCTS.filter((x) => has(x.name) || x.hs.includes(t)).slice(0, 3).forEach((x) => out.push({ g: "Products", ic: "globe", label: `Markets for ${x.name}`, sub: `HS ${x.hs}`, href: hashFor("plan", { p: x.id }) }));
     Object.entries(D.COUNTRIES).filter(([, c]) => has(c.name)).sort(first(([, c]) => c.name)).slice(0, 2).forEach(([cc, c]) => {
       const pid = myProducts().find((id) => T.market(id, cc));
       if (pid) out.push({ g: "Markets", ic: "route", label: `Route to ${c.name}`, sub: `${P(pid).name}`, href: hashFor("plan", { p: pid, cc }) });
-      out.push({ g: "Markets", ic: "users", label: `Importers in ${c.name}`, href: hashFor("importers", { view: S.impView || "grid", cc }) });
+      out.push({ g: "Markets", ic: "users", label: `Buyers in ${c.name}`, href: hashFor("buyers", { cc }) });
     });
-    D.IMPORTERS.filter((i) => has(i.name) || has(i.city)).sort(first((i) => i.name)).slice(0, 4).forEach((i) => out.push({ g: "Importers", ic: "users", label: i.name, sub: `${i.city}, ${C(i.cc).name}`, href: "#/importer/" + i.id }));
+    // Before verification a search must not confirm a buyer's name either.
+    D.IMPORTERS.filter((i) => has(buyerName(i)) || has(i.city)).sort(first(buyerName)).slice(0, 4).forEach((i) => out.push({ g: "Buyers", ic: "users", label: buyerName(i), sub: listed() ? `${i.city}, ${C(i.cc).name}` : C(i.cc).name, href: buyerHref(i) }));
     Object.entries(G).filter(([, g]) => has(g.t) || has(g.full)).slice(0, 2).forEach(([k, g]) => out.push({ g: "Trade terms", ic: "help", label: g.t, sub: g.full, term: k }));
-    out.push({ g: "", ic: "search", label: `Search importers for “${raw.trim()}”`, href: hashFor("importers", { view: S.impView || "grid", q: raw.trim() }) });
+    out.push({ g: "", ic: "search", label: `Search buyers for “${raw.trim()}”`, href: hashFor("buyers", { q: raw.trim() }) });
     return out;
   }
   function hideSuggest() { sList.hidden = true; sList.innerHTML = ""; sIn.setAttribute("aria-expanded", "false"); sIn.removeAttribute("aria-activedescendant"); sItems = []; sActive = -1; }
@@ -1404,7 +1457,7 @@
       e.preventDefault();
       if (sActive >= 0) return pickSuggest(sActive);
       const v = sIn.value.trim(); hideSuggest(); sIn.value = ""; sIn.blur(); closeSearch();
-      go(hashFor("importers", v ? { view: S.impView || "grid", q: v } : { view: S.impView || "grid" }));
+      go(hashFor("buyers", v ? { q: v } : {}));
       return;
     }
     if (e.key === "Escape") {
@@ -1414,14 +1467,6 @@
   });
   document.addEventListener("keydown", (e) => { if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); $("#global-search").focus(); } });
   window.addEventListener("hashchange", render);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#i-filters.is-open") && !$("#overlay-root").children.length) { const b = $("[data-act=sheetclose]"); b && b.click(); } });
-  // Stacked tables on phones: give every cell its column name as a label.
-  new MutationObserver(() => {
-    $$(".ts-stack").forEach((t) => {
-      const heads = $$("thead th", t).map((th) => th.textContent.trim());
-      $$("tbody td:not([data-l])", t).forEach((td) => { td.dataset.l = heads[td.cellIndex] || ""; });
-    });
-  }).observe(view, { childList: true, subtree: true });
   // ---------------------------------------------------------------- account and sync
   let syncState = "saved";
   const SYNC_TEXT = { saving: "Saving to your account…", saved: "All changes saved to your account", error: "Not saved yet. Changes are kept on this device and will retry." };
@@ -1482,7 +1527,7 @@
   $("#account-btn").addEventListener("click", openAccount);
 
   // On sign-out, nothing from the account stays in this browser.
-  function forgetLocal() { S = Object.assign(blank(), { theme: S.theme }); tried = {}; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} applyTheme(); render(); }
+  function forgetLocal() { S = Object.assign(blank(), { theme: S.theme }); tried = {}; licOpen = lastChecks = lastBuyer = planned = null; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} applyTheme(); render(); }
 
   // After sign-in: use the account's data, or copy this device's work into a new account.
   async function adopt(fromLink) {

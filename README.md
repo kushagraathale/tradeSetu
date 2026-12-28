@@ -1,8 +1,10 @@
 # TradeSetu
 
-A prototype platform for Indian exporters. Exporters get their licences verified and listed, plan a shipment on one screen (best markets, the most profitable route and what they keep), then browse importers in a list, grid or map, contact them, and set up payment.
+A prototype platform for Indian exporters. Exporters get their licences verified and listed, plan a shipment on one screen (best markets, the most profitable route and what they keep), then find buyers, write to them and get paid. Each buyer has one deal page that holds the messages, payment requests and route.
 
-Built with the [Sutra design system](https://kushagraathale.github.io/designsystem/). Market, route, importer and payment data are sample figures, and payments run in sandbox mode.
+Planning and buyer previews are open to everyone. Before verification a buyer shows as a type, city and import volume; the name, contact and terms open once the exporter is listed.
+
+Built with the [Sutra design system](https://kushagraathale.github.io/designsystem/). Market, route, buyer and payment data are sample figures, and payments run in sandbox mode.
 
 ## How it runs
 
@@ -57,7 +59,7 @@ index.html            App shell
 css/app.css           App styles on top of Sutra
 js/data.js            Sample markets, ports, importers
 js/engine.js          Route costing, market ranking, licence format rules
-js/map.js             Plan map: sea lanes, flights and stops (approximate)
+js/map.js             Route map: sea lanes, flights and stops (approximate)
 js/land.js            World land outlines from Natural Earth (public domain)
 js/glossary.js        Trade-term explanations
 js/i18n.js            Hindi and Marathi for verification (draft, needs native review)
@@ -72,4 +74,6 @@ vendor/               Sutra design system, supabase-js 2.120.1 (MIT)
 
 - **Verification checks format and consistency, not live records.** A production build would call the DGFT IEC, GSTN and ICEGATE services, and a real denied-party screening provider, from `verify_exporter()` or an Edge Function.
 - **Payments are simulated.** The "paid" status is set by the app, not by a payment provider's webhook.
-- **The data is sample data.** Importers, market figures and messages are illustrative, and importer replies are auto-generated.
+- **The data is sample data.** Buyers, market figures and messages are illustrative, and buyer replies are auto-generated.
+- **Hidden buyer names are hidden on screen only.** The sample directory ships with the page in `js/data.js`, so anyone reading the source can find them. A real directory must keep names and contacts on the server and send them only to listed exporters.
+- **Deals have four stages: message sent, buyer replied, payment requested, paid.** They are worked out from stored messages and payment requests. Shipment tracking is not built.

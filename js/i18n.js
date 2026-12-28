@@ -1,27 +1,17 @@
 // Hindi and Marathi for the verification flow, keyed by the English text. {x} marks a value filled in at runtime.
 // Draft translations: have a native speaker review them before launch. Licence names (PAN, IEC, GSTIN, RCMC, AD) stay in Latin script, as on the documents.
 window.TS_I18N = {
-  "Get listed as a verified exporter": { hi: "सत्यापित निर्यातक के रूप में सूचीबद्ध हों", mr: "पडताळणी केलेले निर्यातदार म्हणून नोंदणी करा" },
-  "We check that your licence numbers are valid and match each other, and that your documents are attached. Then you are listed and can reach importers.": { hi: "हम जाँचते हैं कि आपके लाइसेंस नंबर सही हैं और आपस में मेल खाते हैं, और आपके दस्तावेज़ जुड़े हैं। इसके बाद आप सूचीबद्ध हो जाते हैं और आयातकों से संपर्क कर सकते हैं।", mr: "तुमचे परवाना क्रमांक बरोबर आहेत आणि एकमेकांशी जुळतात, तसेच तुमची कागदपत्रे जोडली आहेत हे आम्ही तपासतो. त्यानंतर तुमची नोंद होते आणि तुम्ही आयातदारांशी संपर्क साधू शकता." },
   "Translation in review. If anything is unclear, switch to English.": { hi: "यह अनुवाद समीक्षा में है। कुछ अस्पष्ट लगे तो English चुनें।", mr: "हे भाषांतर तपासले जात आहे. काही अस्पष्ट वाटल्यास English निवडा." },
   "Language": { hi: "भाषा", mr: "भाषा" },
 
   // steps
-  "Business details": { hi: "व्यवसाय का विवरण", mr: "व्यवसायाचा तपशील" },
   "Licences": { hi: "लाइसेंस", mr: "परवाने" },
   "Products": { hi: "उत्पाद", mr: "उत्पादने" },
-  "Verify": { hi: "सत्यापन", mr: "पडताळणी" },
 
   // business details
   "Registered company name": { hi: "पंजीकृत कंपनी का नाम", mr: "नोंदणीकृत कंपनीचे नाव" },
   "As on your GST certificate": { hi: "जैसा आपके GST प्रमाणपत्र पर है", mr: "तुमच्या GST प्रमाणपत्रावर आहे तसे" },
-  "Your business PAN": { hi: "आपके व्यवसाय का PAN", mr: "तुमच्या व्यवसायाचा PAN" },
-  "Entity type: {x}": { hi: "संस्था का प्रकार: {x}", mr: "संस्थेचा प्रकार: {x}" },
-  "Importer-Exporter Code (IEC)": { hi: "आयातक-निर्यातक कोड (IEC)", mr: "आयातदार-निर्यातदार कोड (IEC)" },
-  "Same as PAN": { hi: "PAN जैसा ही", mr: "PAN सारखाच" },
-  "Since 2017 your IEC is the same as your PAN.": { hi: "2017 से आपका IEC आपके PAN जैसा ही होता है।", mr: "2017 पासून तुमचा IEC तुमच्या PAN सारखाच असतो." },
   "15 characters, from your GST certificate": { hi: "15 अक्षर, आपके GST प्रमाणपत्र से", mr: "15 अक्षरे, तुमच्या GST प्रमाणपत्रावरून" },
-  "Registered in {x}": { hi: "{x} में पंजीकृत", mr: "{x} मध्ये नोंदणीकृत" },
   "Goods dispatched from": { hi: "माल कहाँ से भेजा जाता है", mr: "माल कुठून पाठवला जातो" },
   "Used to cost the trip to each port.": { hi: "हर बंदरगाह तक ढुलाई का खर्च निकालने के लिए।", mr: "प्रत्येक बंदरापर्यंतच्या वाहतुकीचा खर्च काढण्यासाठी." },
   "Business email": { hi: "व्यवसाय ईमेल", mr: "व्यवसायाचा ईमेल" },
@@ -31,11 +21,7 @@ window.TS_I18N = {
 
   // errors and confirmations
   "Enter your registered company name.": { hi: "अपनी पंजीकृत कंपनी का नाम लिखें।", mr: "तुमच्या नोंदणीकृत कंपनीचे नाव लिहा." },
-  "PAN has 10 characters: 5 letters, 4 digits, 1 letter (e.g. AAKCS4821M).": { hi: "PAN में 10 अक्षर होते हैं: 5 अक्षर, 4 अंक, 1 अक्षर (जैसे AAKCS4821M)।", mr: "PAN मध्ये 10 अक्षरे असतात: 5 अक्षरे, 4 अंक, 1 अक्षर (उदा. AAKCS4821M)." },
-  "IEC has 10 characters.": { hi: "IEC में 10 अक्षर होते हैं।", mr: "IEC मध्ये 10 अक्षरे असतात." },
-  "Your IEC must match your PAN. DGFT has issued PAN-based IECs since 2017.": { hi: "आपका IEC आपके PAN से मेल खाना चाहिए। DGFT 2017 से PAN पर आधारित IEC जारी करता है।", mr: "तुमचा IEC तुमच्या PAN शी जुळला पाहिजे. DGFT 2017 पासून PAN वर आधारित IEC देते." },
   "This GSTIN is not valid. Check the 15 characters, including the last check digit.": { hi: "यह GSTIN मान्य नहीं है। आख़िरी जाँच अंक सहित सभी 15 अक्षर जाँचें।", mr: "हा GSTIN वैध नाही. शेवटच्या तपासणी अंकासह सर्व 15 अक्षरे तपासा." },
-  "Characters 3 to 12 of the GSTIN must be your PAN.": { hi: "GSTIN के अक्षर 3 से 12 आपका PAN होने चाहिए।", mr: "GSTIN ची अक्षरे 3 ते 12 म्हणजे तुमचा PAN असला पाहिजे." },
   "Enter a valid email address.": { hi: "सही ईमेल पता लिखें।", mr: "योग्य ईमेल पत्ता लिहा." },
   "Enter a 10-digit Indian mobile number.": { hi: "10 अंकों का भारतीय मोबाइल नंबर लिखें।", mr: "10 अंकी भारतीय मोबाईल नंबर लिहा." },
   "Choose the council that issued your RCMC.": { hi: "वह परिषद चुनें जिसने आपका RCMC जारी किया।", mr: "तुमचे RCMC देणारी परिषद निवडा." },
@@ -45,23 +31,19 @@ window.TS_I18N = {
   "The AD code has 14 digits.": { hi: "AD कोड में 14 अंक होते हैं।", mr: "AD कोडमध्ये 14 अंक असतात." },
   "Upload your {x}.": { hi: "अपना {x} अपलोड करें।", mr: "तुमचे {x} अपलोड करा." },
   "Pick at least one product you export.": { hi: "कम से कम एक उत्पाद चुनें जिसका आप निर्यात करते हैं।", mr: "तुम्ही निर्यात करता असे किमान एक उत्पादन निवडा." },
-  "Matches your PAN": { hi: "आपके PAN से मेल खाता है", mr: "तुमच्या PAN शी जुळतो" },
   "Looks right": { hi: "सही लग रहा है", mr: "बरोबर दिसते" },
   "Valid today": { hi: "आज मान्य है", mr: "आज वैध आहे" },
 
   // licences
-  "Registration-cum-Membership Certificate (RCMC)": { hi: "पंजीकरण-सह-सदस्यता प्रमाणपत्र (RCMC)", mr: "नोंदणी-सह-सदस्यत्व प्रमाणपत्र (RCMC)" },
   "Export Promotion Council": { hi: "निर्यात संवर्धन परिषद", mr: "निर्यात प्रोत्साहन परिषद" },
   "Choose a council": { hi: "परिषद चुनें", mr: "परिषद निवडा" },
   "RCMC number": { hi: "RCMC नंबर", mr: "RCMC नंबर" },
   "Valid until": { hi: "कब तक मान्य", mr: "वैधता तारीख" },
-  "Authorised Dealer (AD) bank": { hi: "अधिकृत डीलर (AD) बैंक", mr: "अधिकृत डीलर (AD) बँक" },
   "AD bank": { hi: "AD बैंक", mr: "AD बँक" },
   "Choose your bank": { hi: "अपना बैंक चुनें", mr: "तुमची बँक निवडा" },
   "AD code": { hi: "AD कोड", mr: "AD कोड" },
   "14 digits": { hi: "14 अंक", mr: "14 अंक" },
   "Registered with ICEGATE for your port of export.": { hi: "आपके निर्यात बंदरगाह के लिए ICEGATE पर पंजीकृत।", mr: "तुमच्या निर्यात बंदरासाठी ICEGATE वर नोंदणीकृत." },
-  "Documents": { hi: "दस्तावेज़", mr: "कागदपत्रे" },
   "Files stay on this device in the prototype. Only file names are saved.": { hi: "प्रोटोटाइप में फ़ाइलें इसी डिवाइस पर रहती हैं। केवल फ़ाइलों के नाम सहेजे जाते हैं।", mr: "प्रोटोटाइपमध्ये फाइल्स याच डिव्हाइसवर राहतात. फक्त फाइल्सची नावे जतन होतात." },
   "IEC certificate": { hi: "IEC प्रमाणपत्र", mr: "IEC प्रमाणपत्र" },
   "Download it from the DGFT portal": { hi: "इसे DGFT पोर्टल से डाउनलोड करें", mr: "हे DGFT पोर्टलवरून डाउनलोड करा" },
@@ -88,28 +70,17 @@ window.TS_I18N = {
 
   // products
   "What do you export?": { hi: "आप क्या निर्यात करते हैं?", mr: "तुम्ही काय निर्यात करता?" },
-  "We use HS codes {x} to match you with markets and importers.": { hi: "हम HS कोड {x} से आपको बाज़ारों और आयातकों से मिलाते हैं।", mr: "आम्ही HS कोड {x} वापरून तुम्हाला बाजारपेठा आणि आयातदारांशी जोडतो." },
-  "Product licences": { hi: "उत्पाद लाइसेंस", mr: "उत्पादन परवाने" },
-  "Your products need these licences for export.": { hi: "आपके उत्पादों के निर्यात के लिए ये लाइसेंस ज़रूरी हैं।", mr: "तुमच्या उत्पादनांच्या निर्यातीसाठी हे परवाने आवश्यक आहेत." },
   "Required for {x}": { hi: "{x} के लिए ज़रूरी", mr: "{x} साठी आवश्यक" },
-  "Check your RCMC council": { hi: "अपनी RCMC परिषद जाँचें", mr: "तुमची RCMC परिषद तपासा" },
   "Your RCMC is from {a}. Some products you picked usually register with {b}. A FIEO RCMC also works for multi-product exporters.": { hi: "आपका RCMC {a} से है। आपके चुने कुछ उत्पाद आमतौर पर {b} में पंजीकृत होते हैं। कई उत्पादों वाले निर्यातकों के लिए FIEO का RCMC भी चलता है।", mr: "तुमचे RCMC {a} कडून आहे. तुम्ही निवडलेली काही उत्पादने सहसा {b} कडे नोंदवली जातात. अनेक उत्पादने निर्यात करणाऱ्यांसाठी FIEO चे RCMC देखील चालते." },
   " or ": { hi: " या ", mr: " किंवा " },
 
   // buttons
-  "Back": { hi: "पीछे", mr: "मागे" },
-  "Continue": { hi: "आगे बढ़ें", mr: "पुढे चला" },
-  "Review and verify": { hi: "जाँचें और सत्यापित करें", mr: "तपासा आणि पडताळणी करा" },
   "Fill with sample details": { hi: "नमूना विवरण भरें", mr: "नमुना तपशील भरा" },
   "Sample exporter details filled in": { hi: "नमूना निर्यातक का विवरण भर दिया गया", mr: "नमुना निर्यातदाराचा तपशील भरला" },
 
   // verify step
-  "Business": { hi: "व्यवसाय", mr: "व्यवसाय" },
   "Edit": { hi: "संपादित करें", mr: "संपादित करा" },
-  "Company": { hi: "कंपनी", mr: "कंपनी" },
   "Contact": { hi: "संपर्क", mr: "संपर्क" },
-  "Licences and products": { hi: "लाइसेंस और उत्पाद", mr: "परवाने आणि उत्पादने" },
-  "{x} uploaded": { hi: "{x} अपलोड किए गए", mr: "{x} अपलोड केली" },
   "Some checks did not pass": { hi: "कुछ जाँचें पास नहीं हुईं", mr: "काही तपासण्या पूर्ण झाल्या नाहीत" },
   "Fix the details marked below, then run verification again.": { hi: "नीचे चिह्नित विवरण ठीक करें, फिर से सत्यापन चलाएँ।", mr: "खाली चिन्हांकित तपशील दुरुस्त करा, मग पुन्हा पडताळणी करा." },
   "Fix": { hi: "ठीक करें", mr: "दुरुस्त करा" },
@@ -118,7 +89,6 @@ window.TS_I18N = {
   "Verifying": { hi: "सत्यापन हो रहा है", mr: "पडताळणी सुरू आहे" },
   "Checking {x}…": { hi: "{x} से जाँच हो रही है…", mr: "{x} कडून तपासणी सुरू…" },
   "Verified. You are now a listed exporter.": { hi: "सत्यापित। अब आप सूचीबद्ध निर्यातक हैं।", mr: "पडताळणी पूर्ण. आता तुम्ही नोंदणीकृत निर्यातदार आहात." },
-  "Prototype: checks run on the details you entered (PAN and GSTIN rules, the GSTIN check digit, IEC and PAN match, RCMC validity and AD code format). A live build would call the DGFT, GSTN and ICEGATE services.": { hi: "प्रोटोटाइप: जाँच आपके भरे विवरण पर चलती है (PAN और GSTIN नियम, GSTIN जाँच अंक, IEC और PAN का मेल, RCMC की वैधता और AD कोड का प्रारूप)। असली संस्करण DGFT, GSTN और ICEGATE सेवाओं से जाँच करेगा।", mr: "प्रोटोटाइप: तपासणी तुम्ही भरलेल्या तपशीलांवर होते (PAN आणि GSTIN नियम, GSTIN तपासणी अंक, IEC आणि PAN जुळणे, RCMC ची वैधता आणि AD कोडचे स्वरूप). प्रत्यक्ष आवृत्ती DGFT, GSTN आणि ICEGATE सेवांकडून तपासेल." },
 
   // checks
   "PAN format and entity type": { hi: "PAN का स्वरूप और संस्था का प्रकार", mr: "PAN चे स्वरूप आणि संस्थेचा प्रकार" },
@@ -139,4 +109,27 @@ window.TS_I18N = {
   "Missing AD code": { hi: "AD कोड नहीं है", mr: "AD कोड नाही" },
   "{x} documents attached": { hi: "{x} दस्तावेज़ जोड़े गए", mr: "{x} कागदपत्रे जोडली" },
   "No matches found": { hi: "कोई मेल नहीं मिला", mr: "कोणतीही जुळणी आढळली नाही" },
+
+  // checklist
+  "Your business": { hi: "आपका व्यवसाय", mr: "तुमचा व्यवसाय" },
+  "Done": { hi: "पूरा हुआ", mr: "पूर्ण" },
+  "Close": { hi: "बंद करें", mr: "बंद करा" },
+  "Add": { hi: "जोड़ें", mr: "जोडा" },
+  "Your papers": { hi: "आपके कागज़ात", mr: "तुमची कागदपत्रे" },
+  "The certificate or letter itself": { hi: "प्रमाणपत्र या पत्र की फ़ाइल", mr: "प्रमाणपत्र किंवा पत्राची फाइल" },
+  "Check and get listed": { hi: "जाँच कराएँ और सूचीबद्ध हों", mr: "तपासणी करा आणि सूचीबद्ध व्हा" },
+  "The checks open when every line above is done.": { hi: "ऊपर की हर चीज़ पूरी होने पर जाँच शुरू की जा सकती है।", mr: "वरील सर्व गोष्टी पूर्ण झाल्यावर तपासणी सुरू करता येईल." },
+  "{a} of {b} done": { hi: "{b} में से {a} पूरे", mr: "{b} पैकी {a} पूर्ण" },
+  "Everything is in place": { hi: "सब कुछ तैयार है", mr: "सर्व काही तयार आहे" },
+  "Add these in any order. We keep your place.": { hi: "इन्हें किसी भी क्रम में जोड़ें। आपका भरा हुआ विवरण सहेजा रहता है।", mr: "हे कोणत्याही क्रमाने जोडा. तुम्ही भरलेली माहिती जतन राहते." },
+  "Run the checks to get listed.": { hi: "सूचीबद्ध होने के लिए जाँच चलाएँ।", mr: "सूचीबद्ध होण्यासाठी तपासणी सुरू करा." },
+  "Next: {x}": { hi: "अगला: {x}", mr: "पुढे: {x}" },
+  "From your GSTIN": { hi: "आपके GSTIN से", mr: "तुमच्या GSTIN वरून" },
+  "Entity type": { hi: "संस्था का प्रकार", mr: "संस्थेचा प्रकार" },
+  "State": { hi: "राज्य", mr: "राज्य" },
+  "Your PAN, IEC, entity type and state are all inside it. Type one number and check the rest.": { hi: "आपका PAN, IEC, संस्था का प्रकार और राज्य सब इसी में है। एक नंबर लिखें और बाकी जाँच लें।", mr: "तुमचा PAN, IEC, संस्थेचा प्रकार आणि राज्य सर्व यातच आहे. एक नंबर लिहा आणि बाकीचे तपासा." },
+  "Looks right. We filled in the rest.": { hi: "सही लग रहा है। बाकी हमने भर दिया है।", mr: "बरोबर दिसते. बाकीचे आम्ही भरले आहे." },
+  "The PAN inside this GSTIN is not valid. Check characters 3 to 12.": { hi: "इस GSTIN में मौजूद PAN मान्य नहीं है। अक्षर 3 से 12 जाँचें।", mr: "या GSTIN मधील PAN वैध नाही. अक्षरे 3 ते 12 तपासा." },
+  "What we check today": { hi: "आज हम क्या जाँचते हैं", mr: "आज आम्ही काय तपासतो" },
+  "The format and match of your numbers, and that each file is there. We do not yet look them up with DGFT, GSTN or ICEGATE.": { hi: "आपके नंबरों का स्वरूप और मेल, और यह कि हर फ़ाइल मौजूद है। अभी हम इन्हें DGFT, GSTN या ICEGATE से नहीं मिलाते।", mr: "तुमच्या नंबरांचे स्वरूप आणि जुळणी, आणि प्रत्येक फाइल आहे की नाही. आम्ही अजून ते DGFT, GSTN किंवा ICEGATE कडे पडताळत नाही." },
 };
