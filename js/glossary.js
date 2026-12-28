@@ -58,10 +58,10 @@ window.TS_GLOSS = {
   realisation: { t: "Export realisation", full: "Getting paid within the RBI time limit", g: "Payments",
     d: "Under FEMA, the full value of an export must reach India within the time limit RBI sets. If a buyer pays late, your AD bank can extend it. Ask your bank for the current limit before agreeing long credit terms.",
     src: ["RBI", "https://www.rbi.org.in"] },
-  tradescore: { t: "Trade score", full: "How importers are rated", g: "Importers",
+  tradescore: { t: "Trade score", full: "How buyers are rated", g: "Buyers",
     d: "A score out of 98: 58 to start, plus 18 if the buyer is verified, up to 14 for annual import volume and up to 8 for years in business. A higher score means a larger, longer-standing buyer. In this prototype it runs on sample figures; a live build would use customs shipment records.",
     src: null },
-  verified: { t: "Verified buyer", full: "What the badge means", g: "Importers",
+  verified: { t: "Verified buyer", full: "What the badge means", g: "Buyers",
     d: "In this prototype the badge comes from the sample directory. A live build would mark a buyer verified only after matching their company registration in their country's official registry and finding import shipments in customs records from the last 12 months. For an unverified buyer, use a Letter of Credit or escrow on the first order.",
     src: null },
 };

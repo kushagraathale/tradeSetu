@@ -123,8 +123,8 @@
   // FX and payment fees used by the payment setup (sample values, not live rates).
   const FX = { USD: 88.4, EUR: 102.6, GBP: 117.9, AED: 24.07 };
   const PAY = {
-    LC: { name: "Letter of Credit", desc: "Importer's bank guarantees payment against shipping documents. Lowest risk.", fee: 0.0075, flat: 150, days: "Paid against documents", icon: "shield" },
-    Advance: { name: "Advance by wire (SWIFT)", desc: "Importer pays some or all of the invoice before you ship.", fee: 0.005, flat: 25, days: "1–2 days", icon: "bolt" },
+    LC: { name: "Letter of Credit", desc: "Buyer's bank guarantees payment against shipping documents. Lowest risk.", fee: 0.0075, flat: 150, days: "Paid against documents", icon: "shield" },
+    Advance: { name: "Advance by wire (SWIFT)", desc: "Buyer pays some or all of the invoice before you ship.", fee: 0.005, flat: 25, days: "1–2 days", icon: "bolt" },
     Escrow: { name: "Escrow trade assurance", desc: "Funds held by the escrow partner and released when the buyer confirms delivery.", fee: 0.012, flat: 0, days: "Released on delivery", icon: "lock" },
     Link: { name: "Payment link (card / ACH)", desc: "Send a hosted checkout link. Best for samples and small orders.", fee: 0.029, flat: 0.3, days: "2–3 days", icon: "link" },
   };
