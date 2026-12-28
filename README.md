@@ -1,6 +1,6 @@
 # TradeSetu
 
-A prototype platform for Indian exporters. Exporters get their licences verified and listed, find the best export markets and the most profitable shipping route, then browse importers in a list, grid or map, contact them, and set up payment.
+A prototype platform for Indian exporters. Exporters get their licences verified and listed, plan a shipment on one screen (best markets, the most profitable route and what they keep), then browse importers in a list, grid or map, contact them, and set up payment.
 
 Built with the [Sutra design system](https://kushagraathale.github.io/designsystem/). Market, route, importer and payment data are sample figures, and payments run in sandbox mode.
 
@@ -19,7 +19,7 @@ With the backend switched on:
 | Verification result and exporter id | Written only by `verify_exporter()`, which re-runs every check on the server: PAN and GSTIN rules, the GSTIN check digit, IEC and PAN match, RCMC validity, AD code, and the uploaded files themselves |
 | Conversations | `threads` and `messages` |
 | Payment requests (sandbox) | `payment_requests` |
-| Shortlists, saved route scenarios, theme, language, money view | `preferences` |
+| Shortlists, saved plans, theme, language, money view | `preferences` |
 
 Each signed-in exporter can read and change only their own rows and files. The browser can't set its own verification status. Changing a licence detail after verification puts the account back to "unverified".
 
@@ -57,6 +57,8 @@ index.html            App shell
 css/app.css           App styles on top of Sutra
 js/data.js            Sample markets, ports, importers
 js/engine.js          Route costing, market ranking, licence format rules
+js/map.js             Plan map: sea lanes, flights and stops (approximate)
+js/land.js            World land outlines from Natural Earth (public domain)
 js/glossary.js        Trade-term explanations
 js/i18n.js            Hindi and Marathi for verification (draft, needs native review)
 js/config.js          Supabase URL and anon key

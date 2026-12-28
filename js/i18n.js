@@ -2,7 +2,7 @@
 // Draft translations: have a native speaker review them before launch. Licence names (PAN, IEC, GSTIN, RCMC, AD) stay in Latin script, as on the documents.
 window.TS_I18N = {
   "Get listed as a verified exporter": { hi: "सत्यापित निर्यातक के रूप में सूचीबद्ध हों", mr: "पडताळणी केलेले निर्यातदार म्हणून नोंदणी करा" },
-  "We check your licences against government records. Once they pass, you are listed and can reach importers.": { hi: "हम आपके लाइसेंस सरकारी रिकॉर्ड से जाँचते हैं। जाँच पूरी होते ही आप सूचीबद्ध हो जाते हैं और आयातकों से संपर्क कर सकते हैं।", mr: "आम्ही तुमचे परवाने सरकारी नोंदींशी तपासतो. तपासणी पूर्ण झाल्यावर तुमची नोंद होते आणि तुम्ही आयातदारांशी संपर्क करू शकता." },
+  "We check that your licence numbers are valid and match each other, and that your documents are attached. Then you are listed and can reach importers.": { hi: "हम जाँचते हैं कि आपके लाइसेंस नंबर सही हैं और आपस में मेल खाते हैं, और आपके दस्तावेज़ जुड़े हैं। इसके बाद आप सूचीबद्ध हो जाते हैं और आयातकों से संपर्क कर सकते हैं।", mr: "तुमचे परवाना क्रमांक बरोबर आहेत आणि एकमेकांशी जुळतात, तसेच तुमची कागदपत्रे जोडली आहेत हे आम्ही तपासतो. त्यानंतर तुमची नोंद होते आणि तुम्ही आयातदारांशी संपर्क साधू शकता." },
   "Translation in review. If anything is unclear, switch to English.": { hi: "यह अनुवाद समीक्षा में है। कुछ अस्पष्ट लगे तो English चुनें।", mr: "हे भाषांतर तपासले जात आहे. काही अस्पष्ट वाटल्यास English निवडा." },
   "Language": { hi: "भाषा", mr: "भाषा" },
 
